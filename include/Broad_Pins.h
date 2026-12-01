@@ -1,7 +1,13 @@
 
 #ifndef BOARD_PINS_H
 #define BOARD_PINS_H
-
+/*======================================================
+    FILE DÙNG ĐỂ CẤU HÌNH PIN
+- Với các cấu hình pin cần thiết hãy đưa vào trong khoảng project của mình
+- Ví dụ cần PIN x y ở grain node thì thêm vào phần pin Định nghĩa của DEVICE_GRAIN_NODE bên dưới
+- Cấu hình biên dịch tại platformio.ini có bao gồm cờ để khởi động các define này.
+ 
+*///======================================================
 // ==========================================
 // GRAIN NODE - YOLO UNO
 // ==========================================
