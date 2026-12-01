@@ -1,37 +1,47 @@
+# Thư mục Include
 
-This directory is intended for project header files.
+Thư mục `include/` chứa các **tệp header dùng chung** trong toàn bộ dự án Smart Granary.
 
-A header file is a file containing C declarations and macro definitions
-to be shared between several project source files. You request the use of a
-header file in your project source file (C, C++, etc) located in `src` folder
-by including it, with the C preprocessing directive `#include'.
+Header file (`.h` hoặc `.hpp`) chứa các khai báo, định nghĩa macro, cấu trúc dữ liệu và các thành phần cần được sử dụng bởi nhiều tệp mã nguồn khác nhau. Thay vì khai báo lặp lại ở từng tệp, các thành phần có thể sử dụng chung một header thông qua chỉ thị `#include`.
 
-```src/main.c
+## 1. Mục đích
 
-#include "header.h"
+Thư mục này được sử dụng để lưu trữ các header có phạm vi sử dụng chung giữa nhiều thành phần hoặc firmware node trong dự án.
 
-int main (void)
+Một số tệp header dự kiến:
+
+- **`config.h`**: Chứa các tùy chọn cấu hình chung, feature flags và thiết lập phục vụ quá trình phát triển, debug.
+- **`protocol.h`**: Định nghĩa cấu trúc dữ liệu, định dạng bản tin và các khai báo liên quan đến giao thức truyền thông giữa các node.
+- **`system_config.h`**: Chứa các tham số và cấu hình ở cấp độ toàn hệ thống được sử dụng chung.
+
+## 2. Hướng dẫn sử dụng
+
+Để sử dụng một header trong thư mục `include/`, chỉ cần thêm chỉ thị `#include` vào tệp mã nguồn tương ứng.
+
+Ví dụ, để sử dụng các khai báo trong `protocol.h`:
+
+```cpp
+#include "protocol.h"
+
+void sendData()
 {
- ...
+    // Sử dụng các cấu trúc dữ liệu,
+    // hàm hoặc định nghĩa từ protocol.h
 }
 ```
 
-Including a header file produces the same results as copying the header file
-into each source file that needs it. Such copying would be time-consuming
-and error-prone. With a header file, the related declarations appear
-in only one place. If they need to be changed, they can be changed in one
-place, and programs that include the header file will automatically use the
-new version when next recompiled. The header file eliminates the labor of
-finding and changing all the copies as well as the risk that a failure to
-find one copy will result in inconsistencies within a program.
+**Lưu ý:** PlatformIO tự động thêm thư mục `include/` của dự án vào đường dẫn tìm kiếm header. Vì vậy, không cần khai báo đường dẫn tương đối như `../include/protocol.h`.
 
-In C, the convention is to give header files names that end with `.h'.
+## 3. Quy ước phát triển
 
-Read more about using header files in official GCC documentation:
+Để đảm bảo tính nhất quán và dễ bảo trì, các thành viên cần tuân thủ một số quy ước sau:
 
-* Include Syntax
-* Include Operation
-* Once-Only Headers
-* Computed Includes
+1. **Ưu tiên khai báo dùng chung:** Chỉ đưa vào đây những khai báo, cấu trúc dữ liệu hoặc định nghĩa thực sự cần được sử dụng bởi nhiều tệp mã nguồn hoặc nhiều node.
+2. **Tách biệt khai báo và triển khai:** Hạn chế viết phần triển khai logic trong header. Các hàm xử lý nên được triển khai trong tệp `.cpp` tương ứng.
+3. **Tránh phụ thuộc phần cứng cụ thể:** Không đặt cấu hình GPIO hoặc logic điều khiển phần cứng riêng của từng node vào header dùng chung. Những thành phần này nên được tổ chức trong module tương ứng.
+4. **Sử dụng include guard:** Mỗi header cần có cơ chế chống khai báo lặp bằng `#pragma once` hoặc `#ifndef / #define / #endif`.
+5. **Đồng bộ khi thay đổi:** Khi chỉnh sửa cấu trúc dữ liệu hoặc giao thức dùng chung, cần kiểm tra các node đang sử dụng header đó để tránh gây mất tương thích.
 
-https://gcc.gnu.org/onlinedocs/cpp/Header-Files.html
+## 4. Tài liệu tham khảo
+
+- [GCC Documentation – Header Files](https://gcc.gnu.org/onlinedocs/cpp/Header-Files.html)
