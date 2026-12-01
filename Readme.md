@@ -10,7 +10,12 @@ Hệ thống giám sát điều kiện bảo quản lương thực theo kiến t
 - Theo dõi nhiệt độ/độ ẩm môi trường bên ngoài, làm đầu vào đánh giá và điều khiển thông gió.
 - Ra quyết định nhanh tại chỗ bằng Edge AI, không phụ thuộc hoàn toàn vào Internet.
 - Gửi telemetry, cảnh báo và trạng thái hệ thống đến Core IoT để giám sát tập trung.
-
+## Phân công / Phân việc
+| Tên thành viên | Vai trò | Tên nhánh phụ trách |
+| --- | --- | --- |
+|Phan Quốc Huy     |  Thực hiện tầng vật lý nhánh  | feature/grain-sensors|
+|Nguyễn Duy Khánh  |   Thực hiện tầng kết nối + AI tại gateway |feature/espnow-pcGateway|
+|Trương Đình Huấn|Xây dựng rule chain - cloud - CoreIoT|feature/coreiot-cloud|
 ## Kiến trúc tổng thể
 
 ```mermaid
