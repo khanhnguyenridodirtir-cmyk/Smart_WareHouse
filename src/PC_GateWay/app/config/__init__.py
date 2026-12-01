@@ -1,0 +1,10 @@
+from .setting import (
+    SERIAL_PORT,
+    BAUD_RATE,
+    SERIAL_TIMEOUT,
+    DEVICE_NAME,
+    DEBUG_MODE,
+    DATABASE_PATH,
+    MAX_LINE_SIZE,
+    AI_ENABLED
+)

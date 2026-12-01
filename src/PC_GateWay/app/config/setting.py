@@ -1,0 +1,18 @@
+# Communication
+BAUD_RATE = 115200
+SERIAL_PORT = "COM7"
+SERIAL_TIMEOUT = 1
+MAX_LINE_SIZE=400
+
+# System
+DEVICE_NAME = "SMART_GRANARY"
+DEBUG_MODE = True
+
+# Storage
+DATABASE_PATH = "data/granary.db"
+
+# AI
+AI_ENABLED = False
+
+
+
