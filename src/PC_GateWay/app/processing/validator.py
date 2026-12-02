@@ -1,32 +1,15 @@
-from ..config.setting import PROTOCOL_VERSION
-
+from app.config import PROTOCOL_VERSION
+from app.models import(
+    REQUIRED_FIELDS,
+    SUPPORTED_TYPES
+)
 
 class Validator:
     """
     Validate decoded messages before further processing.
     """
 
-    SUPPORTED_TYPES = {
-        "telemetry",
-        "command_ack"
-    }
-
-    REQUIRED_FIELDS = {
-        "telemetry": {
-            "gateway_id",
-            "node_id",
-            "sequence",
-            "timestamp",
-            "data"
-        },
-        "command_ack": {
-            "command_id",
-            "target_node_id",
-            "status",
-            "timestamp"
-        }
-    }
-
+    
     @staticmethod
     def validate(data: dict) -> dict:
         if not isinstance(data, dict):
@@ -35,7 +18,7 @@ class Validator:
         # 1. Check message type
         message_type = data.get("type")
 
-        if message_type not in Validator.SUPPORTED_TYPES:
+        if message_type not in SUPPORTED_TYPES:
             raise ValueError(f"Unsupported message type: {message_type}")
 
         # 2. Check protocol version
@@ -43,7 +26,7 @@ class Validator:
             raise ValueError("Unsupported protocol version")
 
         # 3. Check required fields
-        required_fields = Validator.REQUIRED_FIELDS[message_type]
+        required_fields = REQUIRED_FIELDS[message_type]
 
         missing_fields = required_fields - data.keys()
 

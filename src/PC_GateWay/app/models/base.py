@@ -1,8 +1,27 @@
-from dataclasses import dataclass
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
-@dataclass
+SUPPORTED_TYPES = {
+        "telemetry",
+        "command_ack"
+    }
+
+REQUIRED_FIELDS = {
+    "telemetry": {
+        "gateway_id",
+        "node_id",
+        "sequence",
+        "timestamp",
+        "data"
+    },
+    "command_ack": {
+        "command_id",
+        "target_node_id",
+        "status",
+        "timestamp"
+        }
+    }
+
 class BaseTelemetry(BaseModel):
     model_config = ConfigDict(extra="forbid")
     device_id: str

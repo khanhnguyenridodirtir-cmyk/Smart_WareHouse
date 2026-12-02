@@ -6,5 +6,6 @@ from .setting import (
     DEBUG_MODE,
     DATABASE_PATH,
     MAX_LINE_SIZE,
-    AI_ENABLED
+    AI_ENABLED,
+    PROTOCOL_VERSION 
 )

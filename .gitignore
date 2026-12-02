@@ -5,3 +5,10 @@
 .vscode/ipch
 .pdf
 src/PC_GateWay/.venv/
+.zip
+
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]

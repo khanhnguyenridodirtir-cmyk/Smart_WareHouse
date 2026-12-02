@@ -1,6 +1,5 @@
 from enum import Enum
 from pydantic import BaseModel, ConfigDict
-from dataclasses import dataclass
 from .base import BaseTelemetry
 
 
@@ -8,15 +7,27 @@ class FanStatus(str, Enum):
     ON = "ON"
     OFF = "OFF"
 
-@dataclass
+
 class OutdoorTelemetry(BaseTelemetry):
     temperature_out: float
     humidity_out: float
 
-@dataclass
+
 class GrainTelemetry(BaseTelemetry):
     temperature: float
     humidity: float
     temperature_object: float
-    humidity_object: float
+    air_quality: float
     fan_status: FanStatus
+
+grain_fields_schema = {
+    "temperature",
+    "humidity",
+    "temperature_object",
+    "airQuantity",
+    "fan_status"
+}
+outside_fields_schema={
+    "temperature_out", 
+    "humidity_out"
+}

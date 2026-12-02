@@ -1,7 +1,13 @@
-from .base import BaseTelemetry
+from .base import (
+    BaseTelemetry,
+    SUPPORTED_TYPES,
+    REQUIRED_FIELDS
+)
 from .telemetry import (
     OutdoorTelemetry,
-    GrainTelemetry
+    GrainTelemetry,
+    grain_fields_schema,
+    outside_fields_schema
 )
 from .response import (
     ResponseStatus,

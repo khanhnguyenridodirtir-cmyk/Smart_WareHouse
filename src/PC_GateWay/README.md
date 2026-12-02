@@ -138,6 +138,7 @@ PC_GateWay/
 - `validator.py`: Kiểm tra schema, version, type và tính hợp lệ của dữ liệu.
 - `normalizer.py`: Chuẩn hóa đơn vị đo và bổ sung thông tin thời gian tiếp nhận.
 - `deduplicator.py`: Phát hiện và loại bỏ các gói dữ liệu trùng lặp hoặc quá cũ.
+- `mapper.py` : Ánh xạ dữ liệu đầu vào thành object với kiểu được thiết lập trong models.
 
 **Storage**
 
@@ -206,7 +207,7 @@ Không thực hiện các thao tác thuộc module khác một cách trực ti�
 
 ### 3.5. Quy ước Logging
 
-Sử dụng module `logging` có sẵn của Python thay vì sử dụng `print()` trong mã nguồn chính thức.
+Sử dụng module `logging` có sẵn của Python thay vì sử dụng `print()` trong mã nguồn chính thức. Ngoài ra còn hổ trợ chế độ DEBUG thông qua cờ DEBUG_MODE ở setting nếu không muốn hiện log quá nhiều chỉ muốn để các log quan trọng thì có thể tắt cờ DEBUG_MODE.
 
 Các mức logging:
 

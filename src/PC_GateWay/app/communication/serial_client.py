@@ -1,6 +1,6 @@
 import serial
 
-from config.setting import (
+from app.config import (
     SERIAL_PORT,
     BAUD_RATE,
     SERIAL_TIMEOUT,

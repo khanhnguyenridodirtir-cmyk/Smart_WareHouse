@@ -58,36 +58,108 @@ Khung nhị phân cần có phiên bản giao thức, loại gói, `node_id`, `s
 Sử dụng **JSON Lines**: mỗi gói là một đối tượng JSON UTF-8, kết thúc bằng `\n`; tốc độ mặc định 115200 baud. Đây cũng là cách lớp `SerialPC` của PC Gateway đang đọc/ghi.
 
 Ví dụ telemetry:
-
+GrainNode
 ```json
 {
   "type": "telemetry",
   "version": 1,
   "gateway_id": "gw-01",
   "node_id": "grain-01",
-  "sequence": 42,
-  "timestamp": "2026-12-01T08:30:00Z",
+  "sequence": 2,
+  "timestamp": "2026-12-02T15:10:02Z",
   "data": {
-    "air_temperature_c": 29.4,
-    "grain_temperature_c": 31.1,
-    "air_humidity_pct": 68.0
+    "temperature": 32.4,
+    "humidity": 74.5,
+    "temperature_object": 34.1,
+    "air_quality": 45.0,
+    "fan_status": "OFF"
+  }
+}
+```
+OutsideNode : 
+
+```json
+{
+  "type": "telemetry",
+  "version": 1,
+  "gateway_id": "gw-01",
+  "node_id": "outdoor-01",
+  "sequence": 1,
+  "timestamp": "2026-12-02T15:10:00Z",
+  "data": {
+    "temperature_out": 31.5,
+    "humidity_out": 68.0
   }
 }
 ```
 
 Ví dụ lệnh điều khiển từ PC Gateway:
-
 ```json
 {
   "type": "command",
   "version": 1,
-  "command_id": "cmd-20261201-0001",
+  "command_id": "cmd-20261202-a1b2c3",
   "target_node_id": "grain-01",
   "action": "fan.set",
-  "parameters": { "enabled": true, "duration_s": 300 }
+  "parameters": {
+    "enabled": true,
+    "duration_s": 300
+  }
 }
 ```
-
+Giao tiếp ACK 
+```json
+{
+  "type": "command_ack",
+  "version": 1,
+  "command_id": "cmd-20261202-a1b2c3",
+  "target_node_id": "grain-01",
+  "status": "acknowledged",
+  "timestamp": "2026-12-02T15:10:05Z",
+  "message": "Fan turned ON"
+}
+```
+Lệnh từ espNow nhầm update code từ xa :
+B1 :  Gửi yêu cầu cập nhật code
+``` json
+{
+  "type": "command",
+  "version": 1,
+  "command_id": "cmd-20261202-ota01",
+  "target_node_id": "grain-01",
+  "action": "ota.begin",
+  "parameters": {
+    "firmware_version": "1.2.0",
+    "total_size": 452160,
+    "chunk_size": 128,
+    "total_chunks": 3533,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e"
+  }
+}
+```
+Bước 2 :  Gửi từng đoạn cập nhật
+```json
+{
+  "type": "ota_chunk",
+  "version": 1,
+  "command_id": "cmd-20261202-ota01",
+  "target_node_id": "grain-01",
+  "index": 0,
+  "data": "6QMCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA..."
+}
+```
+Bước 3 : Gửi các gói xác nhận
+```json
+{
+  "type": "command_ack",
+  "version": 1,
+  "command_id": "cmd-20261202-ota01",
+  "target_node_id": "grain-01",
+  "status": "acknowledged",
+  "timestamp": "2026-12-02T15:20:01Z",
+  "message": "chunk_0_ok"
+}
+```
 Các bản tin nên có `type`, `version`, `sequence`/`command_id`, `node_id` và thời gian. Gateway phải bỏ qua gói sai định dạng, quá kích thước hoặc trùng sequence; không để log debug lẫn vào luồng JSON Serial.
 
 ## Cấu trúc mã nguồn
