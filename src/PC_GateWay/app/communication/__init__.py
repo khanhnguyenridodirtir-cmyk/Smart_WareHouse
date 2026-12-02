@@ -1,1 +1,1 @@
-from .Serial_client import SerialPC
+from .serial_client import SerialPC

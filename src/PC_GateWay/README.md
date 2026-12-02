@@ -1,160 +1,243 @@
-# PC Gateway
+# PC Gateway – Smart Grain Warehouse
 
-PC Gateway là lớp biên (edge) của Smart Warehouse. Ứng dụng nhận dữ liệu JSON từ ESP32 ESP-NOW Gateway qua USB/Serial, kiểm tra và chuẩn hóa telemetry, chạy phân tích/AI tại chỗ, lưu dữ liệu tạm thời khi mất Internet, sau đó đồng bộ telemetry, cảnh báo và trạng thái lên Core IoT. Gateway cũng nhận lệnh từ Core IoT hoặc từ rule/AI tại chỗ để gửi ngược về node qua ESP32.
+## 1. Giới thiệu
 
-## Phạm vi và nguyên tắc
+PC Gateway là thành phần xử lý tại biên (Edge Gateway) của hệ thống Smart Grain Warehouse. Đây là lớp trung gian kết nối giữa ESP32 Gateway và Core IoT, chịu trách nhiệm tiếp nhận, xử lý, phân tích và đồng bộ dữ liệu từ các thiết bị cảm biến trong kho.
 
-- PC Gateway **không thay thế** ESP32 Gateway: ESP32 quản lý liên kết ESP-NOW; PC xử lý dữ liệu mức ứng dụng và kết nối cloud.
-- Phân tích an toàn cần chạy cục bộ để hệ thống vẫn phát hiện rủi ro khi Internet không khả dụng.
-- Quyết định điều khiển phải có thể truy vết: lưu nguồn quyết định, lý do, thời điểm và trạng thái ACK từ node.
-- Chỉ một tiến trình được mở cổng Serial tại một thời điểm.
+Khác với ESP32 Gateway, vốn đảm nhiệm việc quản lý kết nối ESP-NOW và giao tiếp với các node cảm biến, PC Gateway tập trung vào xử lý dữ liệu ở mức ứng dụng. Hệ thống được xây dựng bằng Python, cho phép mở rộng các chức năng phân tích dữ liệu, phát hiện rủi ro và điều khiển thiết bị tại chỗ.
 
-## Kiến trúc ứng dụng
+Các chức năng chính:
 
-```mermaid
-flowchart LR
-    ESP[ESP32 ESP-NOW Gateway]
-    SERIAL[Serial adapter\nJSON Lines]
-    VAL[Validation &\nnormalization]
-    STORE[(SQLite queue\n& local history)]
-    AI[Rule engine /\nEdge AI]
-    CLOUD[Core IoT client\nMQTT or HTTPS]
-    CMD[Command router]
+- **Data Acquisition:** Tiếp nhận telemetry dạng JSON từ ESP32 Gateway thông qua USB/Serial.
+- **Data Processing:** Kiểm tra tính hợp lệ, chuẩn hóa và loại bỏ dữ liệu trùng lặp hoặc không còn phù hợp.
+- **Edge Intelligence:** Phân tích dữ liệu tại chỗ bằng Rule Engine hoặc Edge AI nhằm phát hiện các nguy cơ ảnh hưởng đến chất lượng và an toàn của lương thực.
+- **Local Storage:** Lưu trữ dữ liệu và hàng đợi đồng bộ bằng SQLite, đảm bảo dữ liệu không bị mất khi kết nối Internet gián đoạn.
+- **Cloud Synchronization:** Đồng bộ telemetry, cảnh báo và trạng thái thiết bị lên Core IoT.
+- **Device Control:** Tiếp nhận và định tuyến lệnh điều khiển từ Core IoT hoặc quyết định cục bộ xuống ESP32 Gateway.
 
-    ESP <--> SERIAL
-    SERIAL --> VAL
-    VAL --> STORE
-    VAL --> AI
-    AI --> STORE
-    STORE <--> CLOUD
-    CLOUD --> CMD
-    AI --> CMD
-    CMD --> SERIAL
-```
+### 1.1. Nguyên tắc thiết kế
 
-### Luồng xử lý telemetry
+Hệ thống được xây dựng dựa trên các nguyên tắc sau:
 
-1. `SerialPC.receive()` đọc tối đa một dòng UTF-8, giới hạn bởi `MAX_LINE_SIZE`.
-2. Parse JSON và xác thực schema/version/type.
-3. Chuẩn hóa đơn vị, bổ sung `received_at` của gateway, loại gói trùng hoặc quá cũ.
-4. Ghi nguyên bản đã hợp lệ vào SQLite/queue trước khi publish.
-5. Đánh giá bằng rule engine và/hoặc Edge AI; lưu `ai_result` và cảnh báo nếu có.
-6. Publish theo thứ tự lên Core IoT. Nếu lỗi mạng, giữ bản ghi pending và retry với exponential backoff.
+1. **Separation of Responsibilities:** Mỗi module chỉ đảm nhiệm một nhóm chức năng cụ thể, hạn chế phụ thuộc trực tiếp giữa các thành phần.
+2. **Edge-first Processing:** Các chức năng phát hiện rủi ro quan trọng phải hoạt động được ngay cả khi mất kết nối Internet.
+3. **Data Reliability:** Telemetry hợp lệ phải được lưu vào bộ nhớ cục bộ trước khi thực hiện đồng bộ lên Cloud.
+4. **Traceable Control:** Mỗi quyết định điều khiển cần lưu lại nguồn quyết định, lý do, thời điểm và trạng thái phản hồi ACK.
+5. **Single Serial Ownership:** Chỉ một thành phần được phép quản lý và mở kết nối Serial đến ESP32 Gateway tại một thời điểm.
 
-### Luồng xử lý lệnh
+---
 
-1. Nhận command từ Core IoT hoặc từ quyết định cục bộ.
-2. Kiểm tra quyền, schema, hạn dùng (`expires_at`) và node đích.
-3. Lưu lệnh với trạng thái `pending`, gửi JSON Lines qua `SerialPC.send()`.
-4. Chờ phản hồi `command_ack` từ ESP32/node; cập nhật `acknowledged`, `failed` hoặc `timeout`.
+## 2. Kiến trúc thư mục
 
-Trong bản demo, lệnh `fan.set` được định tuyến đến node trong kho, nơi cảm biến nhiệt độ không khí/nhiệt độ lương thực và điều khiển quạt được gộp chung.
-
-## Giao thức Serial
-
-- Cổng mặc định: `COM7` (cần đổi theo máy chạy gateway).
-- Baud rate: `115200`.
-- Một JSON object trên một dòng (`\n` là delimiter), UTF-8.
-- Dữ liệu debug của ESP32 phải tách kênh hoặc tắt khi bridge đang hoạt động để không làm hỏng JSON stream.
-
-Ví dụ telemetry nhận từ ESP32:
-
-```json
-{
-  "type": "telemetry",
-  "version": 1,
-  "gateway_id": "gw-01",
-  "node_id": "outdoor-01",
-  "sequence": 12,
-  "timestamp": "2026-12-01T08:30:00Z",
-  "data": { "temperature_c": 32.0, "humidity_pct": 70.5 }
-}
-```
-
-Ví dụ ACK lệnh nên được ESP32 chuyển về:
-
-```json
-{
-  "type": "command_ack",
-  "version": 1,
-  "command_id": "cmd-20261201-0001",
-  "target_node_id": "grain-01",
-  "status": "acknowledged",
-  "timestamp": "2026-12-01T08:31:01Z"
-}
-```
-
-## Cấu trúc thư mục
+Cấu trúc thư mục được tổ chức theo chức năng, giúp phân chia trách nhiệm giữa các module và thuận tiện cho việc mở rộng hệ thống.
 
 ```text
 PC_GateWay/
+│
 ├── app/
-│   ├── main.py                 # Điểm khởi động ứng dụng (cần triển khai)
+│   │
+│   ├── main.py
+│   │
 │   ├── communication/
-│   │   └── Serial_client.py    # Serial JSON Lines: đã có
+│   │   ├── __init__.py
+│   │   └── serial_client.py
+│   │
 │   ├── config/
-│   │   └── setting.py          # Cấu hình cổng, debug, DB, AI
-│   ├── Core/
-│   │   └── piline.py           # Orchestrator pipeline (cần triển khai)
-│   ├── models/                 # telemetry, command, response, ai_result
-│   ├── ai/                     # Rule engine / model Edge AI
-│   ├── cloud/                  # MQTT hoặc HTTPS client Core IoT
-│   ├── processing/             # Validate, normalize, deduplicate
-│   └── storage/                # SQLite queue và local history
-├── data/                       # Database runtime, không commit dữ liệu nhạy cảm
-├── tests/                      # Unit/integration tests
-└── requirements.txt
+│   │   ├── __init__.py
+│   │   └── setting.py
+│   │
+│   ├── core/
+│   │   ├── __init__.py
+│   │   ├── pipeline.py
+│   │   ├── dispatcher.py
+│   │   └── hooks.py
+│   │
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── base.py
+│   │   ├── telemetry.py
+│   │   ├── command.py
+│   │   ├── response.py
+│   │   └── ai_result.py
+│   │
+│   ├── processing/
+│   │   ├── __init__.py
+│   │   ├── decoder.py
+│   │   ├── validator.py
+│   │   ├── normalizer.py
+│   │   └── deduplicator.py
+│   │
+│   ├── storage/
+│   │   ├── __init__.py
+│   │   ├── database.py
+│   │   └── telemetry_repository.py
+│   │
+│   ├── ai/
+│   │   ├── __init__.py
+│   │   ├── rule_engine.py
+│   │   └── risk_analyzer.py
+│   │
+│   └── cloud/
+│       ├── __init__.py
+│       └── cloud_client.py
+│
+├── data/
+│
+├── tests/
+│
+├── .env
+├── .gitignore
+├── requirements.txt
+└── README.md
 ```
 
-## Cài đặt môi trường phát triển
+### 2.1. Mô tả các thành phần
 
-Yêu cầu Python 3.10+ và ESP32 Gateway đã nạp firmware bridge Serial/ESP-NOW.
+| Thành phần | Chức năng |
+|---|---|
+| `main.py` | Điểm khởi chạy ứng dụng, khởi tạo và quản lý vòng đời Gateway. |
+| `communication/` | Quản lý giao tiếp với phần cứng và các giao thức truyền thông. |
+| `config/` | Lưu trữ cấu hình hệ thống như Serial, Database và AI. |
+| `core/` | Điều phối hoạt động, quản lý pipeline, dispatcher và hooks. |
+| `models/` | Định nghĩa các cấu trúc dữ liệu dùng chung trong hệ thống. |
+| `processing/` | Giải mã, xác thực, chuẩn hóa và xử lý dữ liệu đầu vào. |
+| `storage/` | Quản lý SQLite, lịch sử dữ liệu và hàng đợi đồng bộ. |
+| `ai/` | Phân tích dữ liệu, xây dựng Rule Engine và đánh giá rủi ro. |
+| `cloud/` | Quản lý kết nối và đồng bộ dữ liệu với Core IoT. |
+| `data/` | Lưu trữ Database và dữ liệu runtime tại máy Gateway. |
+| `tests/` | Chứa các chương trình kiểm thử cho từng module và toàn hệ thống. |
 
-```powershell
-cd src/PC_GateWay
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
+### 2.2. Trách nhiệm chi tiết của các module
 
-Sao chép cấu hình mẫu (nên chuyển dần sang biến môi trường `.env`, không commit bí mật cloud):
+**Communication**
 
-```python
-# app/config/setting.py
-SERIAL_PORT = "COM7"       # ví dụ Windows, kiểm tra Device Manager
-BAUD_RATE = 115200
-SERIAL_TIMEOUT = 1
-MAX_LINE_SIZE = 400
-DATABASE_PATH = "data/granary.db"
-AI_ENABLED = False
-```
+- `serial_client.py`: Quản lý kết nối Serial với ESP32 Gateway, đọc và gửi dữ liệu theo giao thức JSON Lines.
+- Chỉ module này được trực tiếp sở hữu kết nối Serial.
 
-`app/main.py` và `app/Core/piline.py` hiện là khung trống, vì vậy chưa có lệnh chạy gateway hoàn chỉnh. Khi pipeline được triển khai, điểm vào khuyến nghị là:
+**Config**
 
-```powershell
-python app/main.py
-```
+- `setting.py`: Quản lý các thông số cấu hình như cổng Serial, baud rate, đường dẫn Database và trạng thái bật/tắt AI.
 
-## Lộ trình triển khai đề xuất
+**Core**
 
-| Ưu tiên | Hạng mục | Tiêu chí hoàn thành |
-| --- | --- | --- |
-| P0 | Models Pydantic | Xác thực `telemetry`, `command`, `command_ack`; từ chối schema/version không hỗ trợ |
-| P0 | Pipeline | Nhận Serial liên tục, không dừng khi gặp gói lỗi, đóng Serial an toàn |
-| P0 | SQLite outbox | Không mất telemetry hợp lệ khi MQTT/API lỗi; gửi bù sau khi kết nối lại |
-| P1 | Cloud client | MQTT QoS phù hợp, TLS, cấu hình qua `.env`, retry/backoff |
-| P1 | Rule engine/AI | Tạo risk score/cảnh báo từ nhiệt độ không khí, nhiệt độ lương thực và dữ liệu ngoài kho |
-| P1 | Command ACK | Theo dõi toàn bộ vòng đời lệnh đến node |
-| P2 | Observability | Health check, metric số gói lỗi/mất/trùng, log có cấu trúc |
+- `pipeline.py`: Kết nối các thành phần thành luồng xử lý thống nhất.
+- `dispatcher.py`: Phân phối sự kiện đến các thành phần đã đăng ký.
+- `hooks.py`: Cung cấp cơ chế đăng ký callback để các module có thể mở rộng chức năng mà không cần sửa trực tiếp pipeline.
 
-## Kiểm thử tối thiểu
+**Models**
 
-- Đúng/sai JSON, UTF-8 lỗi, dòng vượt `MAX_LINE_SIZE`, gói thiếu trường bắt buộc.
-- Mất kết nối Serial rồi cắm lại; không crash và tự kết nối lại có kiểm soát.
-- MQTT/Core IoT không доступ: telemetry vẫn được xếp hàng và gửi bù theo đúng thứ tự.
-- Lệnh quạt bị timeout, ACK thành công/thất bại và command ID trùng.
-- Dữ liệu nhiệt độ bất thường phải tạo cảnh báo theo rule đã cấu hình, nhưng không phát lệnh lặp vô hạn.
+- `base.py`: Định nghĩa các thành phần dữ liệu cơ sở và cấu hình dùng chung.
+- `telemetry.py`: Định nghĩa dữ liệu cảm biến nhận từ các node.
+- `command.py`: Định nghĩa cấu trúc lệnh điều khiển.
+- `response.py`: Định nghĩa phản hồi và trạng thái ACK.
+- `ai_result.py`: Định nghĩa kết quả phân tích và đánh giá rủi ro.
 
-## Trạng thái mã hiện tại
+**Processing**
 
-Đã có `SerialPC` trong `app/communication/Serial_client.py`: kết nối PySerial, đọc một JSON line, xử lý lỗi JSON/UTF-8 và gửi JSON kèm newline. Các module models, AI, cloud, storage, pipeline và entrypoint mới đang là skeleton; phần thiết kế trong tài liệu này là hợp đồng để triển khai chúng nhất quán.
+- `decoder.py`: Chuyển đổi dữ liệu JSON thành các đối tượng Model.
+- `validator.py`: Kiểm tra schema, version, type và tính hợp lệ của dữ liệu.
+- `normalizer.py`: Chuẩn hóa đơn vị đo và bổ sung thông tin thời gian tiếp nhận.
+- `deduplicator.py`: Phát hiện và loại bỏ các gói dữ liệu trùng lặp hoặc quá cũ.
+
+**Storage**
+
+- `database.py`: Quản lý kết nối, khởi tạo và thao tác với SQLite.
+- `telemetry_repository.py`: Cung cấp giao diện lưu trữ và truy xuất telemetry, cảnh báo và hàng đợi đồng bộ.
+
+**AI**
+
+- `rule_engine.py`: Thực thi các luật đánh giá dựa trên ngưỡng và điều kiện được cấu hình.
+- `risk_analyzer.py`: Tổng hợp dữ liệu và đánh giá mức độ rủi ro của môi trường bảo quản.
+
+**Cloud**
+
+- `cloud_client.py`: Quản lý giao tiếp với Core IoT thông qua MQTT hoặc HTTPS, bao gồm đồng bộ dữ liệu và tiếp nhận lệnh.
+
+---
+
+## 3. Quy ước lập trình
+
+Để đảm bảo mã nguồn nhất quán và dễ bảo trì, toàn bộ dự án sử dụng các quy ước sau.
+
+### 3.1. Quy ước đặt tên
+
+Tuân theo phong cách PEP 8 của Python.
+
+| Đối tượng | Quy ước | Ví dụ |
+|---|---|---|
+| Tên thư mục | `snake_case` | `communication/` |
+| Tên file | `snake_case.py` | `serial_client.py` |
+| Class | `PascalCase` | `GrainTelemetry` |
+| Function | `snake_case` | `validate_telemetry()` |
+| Variable | `snake_case` | `device_id` |
+| Constant | `UPPER_SNAKE_CASE` | `MAX_LINE_SIZE` |
+| Private method/attribute | Bắt đầu bằng `_` | `_parse_message()` |
+
+Không sử dụng chữ hoa tùy tiện trong tên file hoặc tên thư mục.
+
+### 3.2. Quy ước thiết kế module
+
+Mỗi module cần tuân thủ các nguyên tắc:
+
+1. **Single Responsibility:** Một module chỉ nên đảm nhiệm một nhóm chức năng có liên quan.
+2. **Loose Coupling:** Hạn chế phụ thuộc trực tiếp vào implementation của module khác.
+3. **High Cohesion:** Các thành phần trong cùng module phải có chức năng liên quan chặt chẽ.
+4. **Explicit Dependencies:** Các thành phần cần thiết nên được truyền vào thông qua constructor hoặc tham số thay vì truy cập trực tiếp biến toàn cục.
+5. **Interface Consistency:** Các module giao tiếp thông qua Model hoặc interface đã thống nhất.
+
+Không thực hiện các thao tác thuộc module khác một cách trực tiếp. Ví dụ, `decoder.py` không được tự ghi Database hoặc gửi lệnh Serial.
+
+### 3.3. Quy ước dữ liệu
+
+- Các cấu trúc dữ liệu trao đổi giữa các module phải được định nghĩa trong `models/`.
+- Sử dụng Pydantic để kiểm tra và xác thực dữ liệu đầu vào.
+- Phân biệt rõ dữ liệu thô nhận từ thiết bị và dữ liệu đã được chuẩn hóa.
+- Thời gian lưu trữ sử dụng UTC và định dạng ISO 8601.
+- Các đơn vị đo phải được thống nhất, ví dụ nhiệt độ sử dụng °C và độ ẩm sử dụng %.
+- Các bản tin phải có `type` và `version` để hỗ trợ kiểm soát phiên bản giao thức.
+
+### 3.4. Quy ước xử lý lỗi
+
+- Không sử dụng `except:` trống để bỏ qua mọi lỗi.
+- Chỉ bắt các exception có thể xử lý tại module hiện tại.
+- Lỗi dữ liệu đầu vào không được làm dừng toàn bộ pipeline.
+- Lỗi kết nối cần được ghi log và xử lý bằng cơ chế reconnect có kiểm soát.
+- Không che giấu lỗi bằng cách trả về dữ liệu mặc định không hợp lệ.
+
+### 3.5. Quy ước Logging
+
+Sử dụng module `logging` có sẵn của Python thay vì sử dụng `print()` trong mã nguồn chính thức.
+
+Các mức logging:
+
+| Level | Mục đích |
+|---|---|
+| `DEBUG` | Thông tin phục vụ kiểm tra và phát triển. |
+| `INFO` | Thông tin hoạt động bình thường của hệ thống. |
+| `WARNING` | Sự kiện bất thường nhưng hệ thống vẫn tiếp tục hoạt động. |
+| `ERROR` | Lỗi xử lý hoặc lỗi giao tiếp cần được ghi nhận. |
+| `CRITICAL` | Lỗi nghiêm trọng ảnh hưởng đến khả năng hoạt động của hệ thống. |
+
+### 3.6. Quy ước kiểm thử
+
+- Mỗi module quan trọng cần có unit test tương ứng.
+- Kiểm thử cả trường hợp dữ liệu hợp lệ và không hợp lệ.
+- Sử dụng dữ liệu giả lập để kiểm thử Serial, Database và Cloud khi không có phần cứng thực tế.
+- Các chức năng liên quan đến điều khiển phải kiểm tra cả trường hợp ACK thành công, thất bại và timeout.
+- Không phụ thuộc vào thiết bị thật trong các unit test thông thường.
+
+---
+
+## 4. Nguyên tắc mở rộng và phát triển
+
+Trong quá trình phát triển, cần tuân thủ một số nguyên tắc:
+
+- Không đưa logic xử lý nghiệp vụ vào `main.py`.
+- Không để AI phụ thuộc trực tiếp vào Serial hoặc Cloud.
+- Không để Cloud Client tự ý thay đổi dữ liệu gốc trong Database.
+- Không gửi telemetry lên Cloud trước khi lưu thành công vào hàng đợi cục bộ.
+- Không phát lệnh điều khiển nếu chưa hoàn tất bước xác thực lệnh.
+- Các quyết định điều khiển phải có thông tin truy vết và cơ chế xác nhận ACK.
+- Mỗi chức năng mới cần được đặt vào module có trách nhiệm tương ứng, tránh tập trung quá nhiều logic vào một file.
+
+**Lưu ý:** Cấu trúc thư mục trên là kiến trúc mục tiêu của PC Gateway. Các file chưa được triển khai sẽ được bổ sung theo từng giai đoạn, không yêu cầu tạo sẵn toàn bộ implementation ngay từ đầu.

@@ -1,5 +1,4 @@
 import serial
-import json
 
 from config.setting import (
     SERIAL_PORT,
@@ -23,6 +22,9 @@ class SerialPC:
     # Connect to ESP32
     # --------------------------------------
     def connect(self):
+        if self.is_connected():
+            return True
+
         try:
             self.connection = serial.Serial(
                 port=self.port,
@@ -36,85 +38,102 @@ class SerialPC:
             return True
 
         except serial.SerialException as error:
+            self.connection = None
             print(f"[SERIAL ERROR] {error}")
             return False
 
     # --------------------------------------
-    # Receive one JSON line
+    # Check connection
+    # --------------------------------------
+    def is_connected(self):
+        return (
+            self.connection is not None
+            and self.connection.is_open
+        )
+
+    # --------------------------------------
+    # Receive raw JSON string
     # --------------------------------------
     def receive(self):
-        if self.connection is None or not self.connection.is_open:
+        if not self.is_connected():
             return None
 
         try:
-            raw_data = self.connection.readline(
-                MAX_LINE_SIZE
-            )
+            raw_data = self.connection.readline(MAX_LINE_SIZE)
 
             if not raw_data:
                 return None
 
-            message = raw_data.decode(
-                "utf-8",
-                errors="strict"
-            ).strip()
+            # A complete packet must end with newline
+            if not raw_data.endswith(b"\n"):
+                if DEBUG_MODE:
+                    print("[SERIAL ERROR] Incomplete packet")
+                return None
+
+            message = raw_data.decode("utf-8", errors="strict").strip()
 
             if not message:
                 return None
 
             if DEBUG_MODE:
-                print(f"[SERIAL RAW] {message}")
+                print(f"[SERIAL RX] {message}")
 
-            # Convert JSON string to Python dictionary
-            data = json.loads(message)
-
-            return data
+            return message
 
         except UnicodeDecodeError:
             print("[SERIAL ERROR] Invalid UTF-8 data")
-            return None
-
-        except json.JSONDecodeError:
-            print("[SERIAL ERROR] Invalid JSON packet")
             return None
 
         except serial.SerialException as error:
             print(f"[SERIAL ERROR] {error}")
             self.running = False
             return None
-        # --------------------------------------
-    # Send JSON data to ESP32
+
     # --------------------------------------
-    def send(self, data):
-        if self.connection is None or not self.connection.is_open:
+    # Send pre-packed JSON string
+    # --------------------------------------
+    def send(self, message):
+        if not self.is_connected():
             print("[SERIAL ERROR] Connection is not open")
             return False
 
+        if not isinstance(message, str):
+            print("[SERIAL ERROR] Message must be a string")
+            return False
+
         try:
-            # Convert Python dictionary to JSON string
-            message = json.dumps(data, ensure_ascii=False)
+            # Ensure one packet occupies one line
+            if "\n" in message or "\r" in message:
+                print("[SERIAL ERROR] Message contains newline")
+                return False
 
-            # Append newline as packet delimiter
-            message += "\n"
+            raw_data = (message + "\n").encode("utf-8")
 
-            # Encode and transmit
-            self.connection.write(message.encode("utf-8"))
+            if len(raw_data) > MAX_LINE_SIZE:
+                print("[SERIAL ERROR] Packet exceeds maximum size")
+                return False
+
+            self.connection.write(raw_data)
 
             if DEBUG_MODE:
-                print(f"[SERIAL TX] {message.strip()}")
+                print(f"[SERIAL TX] {message}")
 
             return True
 
-        except (serial.SerialException, TypeError, ValueError) as error:
+        except (serial.SerialException, UnicodeEncodeError) as error:
             print(f"[SERIAL ERROR] Failed to send data: {error}")
             return False
+
     # --------------------------------------
     # Disconnect
     # --------------------------------------
     def disconnect(self):
         self.running = False
 
-        if self.connection and self.connection.is_open:
-            self.connection.close()
+        if self.connection is not None:
+            if self.connection.is_open:
+                self.connection.close()
+
+            self.connection = None
 
         print("[SERIAL] Disconnected")
