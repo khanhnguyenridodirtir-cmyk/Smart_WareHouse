@@ -7,5 +7,7 @@ from .setting import (
     DATABASE_PATH,
     MAX_LINE_SIZE,
     AI_ENABLED,
-    PROTOCOL_VERSION 
+    PROTOCOL_VERSION ,
+    RETRY_COMMAND_CONFIG,
+    OTA_CONFIG,
 )

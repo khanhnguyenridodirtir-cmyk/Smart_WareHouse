@@ -46,7 +46,7 @@ class Mapper:
                 temperature=sensor_data["temperature"],
                 humidity=sensor_data["humidity"],
                 temperature_object=sensor_data["temperature_object"],
-                air_quality=sensor_data["airQuantity"],
+                air_quality=sensor_data["air_quality"],
                 fan_status=sensor_data["fan_status"]
             )
 

@@ -12,3 +12,5 @@ venv/
 env/
 __pycache__/
 *.py[cod]
+
+Smart_WareHouse.code-workspace

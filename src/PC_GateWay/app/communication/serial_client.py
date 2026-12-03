@@ -86,6 +86,7 @@ class SerialPC:
 
         except serial.SerialException as error:
             print(f"[SERIAL ERROR] {error}")
+            self.disconnect()
             self.running = False
             return None
 

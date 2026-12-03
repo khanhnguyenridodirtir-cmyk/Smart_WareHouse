@@ -27,6 +27,7 @@ class Dispatcher:
 
         for handler in handlers:
             try:
+                # Cần xem xét vấn đề ko chung tham số   - tạm để đây
                 handler(payload)
             except Exception:
                 logger.exception(

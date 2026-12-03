@@ -1,30 +1,24 @@
 import sqlite3
 from pathlib import Path
 
+from app.config import DATABASE_PATH
+
 
 class Database:
     def __init__(self):
-        # Xác định vị trí database
         project_root = Path(__file__).resolve().parents[2]
-
-        self.db_dir = project_root / "data"
-        self.db_path = self.db_dir / "warehouse.db"
-
+        self.db_path = project_root / DATABASE_PATH
+        self.db_dir = self.db_path.parent
         self.connection = None
 
-    # --------------------------------------
-    # Connect to database
-    # --------------------------------------
     def connect(self):
         try:
             self.db_dir.mkdir(parents=True, exist_ok=True)
-
-            self.connection = sqlite3.connect(self.db_path)
-
-            # Bật kiểm tra khóa ngoại
+            self.connection = sqlite3.connect(
+                self.db_path,
+                check_same_thread=False,
+            )
             self.connection.execute("PRAGMA foreign_keys = ON")
-
-            # Tối ưu cho việc đọc/ghi đồng thời
             self.connection.execute("PRAGMA journal_mode = WAL")
 
             print(f"[DATABASE] Connected: {self.db_path}")
@@ -35,9 +29,6 @@ class Database:
             self.connection = None
             return False
 
-    # --------------------------------------
-    # Initialize database tables
-    # --------------------------------------
     def initialize(self):
         if self.connection is None:
             print("[DATABASE ERROR] Database is not connected")
@@ -73,6 +64,7 @@ class Database:
                     command_type TEXT NOT NULL,
                     payload TEXT NOT NULL,
                     source TEXT,
+                    status TEXT NOT NULL DEFAULT 'sent',
                     created_at TEXT NOT NULL,
                     expires_at TEXT,
 
@@ -84,6 +76,7 @@ class Database:
                     command_id TEXT PRIMARY KEY,
                     status TEXT NOT NULL,
                     timestamp TEXT NOT NULL,
+                    message TEXT,
 
                     FOREIGN KEY (command_id)
                         REFERENCES commands(command_id)
@@ -108,8 +101,10 @@ class Database:
                 ON alerts(node_id, timestamp);
             """)
 
-            self.connection.commit()
+            self._ensure_column(cursor, "commands", "status", "TEXT NOT NULL DEFAULT 'sent'")
+            self._ensure_column(cursor, "command_acks", "message", "TEXT")
 
+            self.connection.commit()
             print("[DATABASE] Tables initialized")
             return True
 
@@ -118,12 +113,15 @@ class Database:
             print(f"[DATABASE ERROR] {error}")
             return False
 
-    # --------------------------------------
-    # Close database
-    # --------------------------------------
+    @staticmethod
+    def _ensure_column(cursor, table_name: str, column_name: str, column_def: str) -> None:
+        cursor.execute(f"PRAGMA table_info({table_name})")
+        existing_cols = {row[1] for row in cursor.fetchall()}
+        if column_name not in existing_cols:
+            cursor.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_def}")
+
     def close(self):
         if self.connection is not None:
             self.connection.close()
             self.connection = None
-
             print("[DATABASE] Disconnected")

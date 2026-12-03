@@ -230,3 +230,11 @@ class TelemetryRepository:
             self._row_to_dict(row, columns)
             for row in rows
         ]
+    def cleanup_old_records(self, days: int = 30) -> int:
+        cursor = self.database.connection.cursor()
+        with self.database.connection:
+            cursor.execute(
+                "DELETE FROM telemetry WHERE timestamp < datetime('now', ?)",
+                (f"-{days} days",),
+            )
+        return cursor.rowcount

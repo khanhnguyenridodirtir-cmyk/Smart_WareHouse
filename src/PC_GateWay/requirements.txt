@@ -2,3 +2,8 @@ paho-mqtt==2.1.0
 pyserial==3.5
 python-dotenv
 pydantic
+numpy
+scikit-learn
+joblib
+fastapi
+uvicorn

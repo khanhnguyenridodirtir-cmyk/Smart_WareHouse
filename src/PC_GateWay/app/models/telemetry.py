@@ -24,7 +24,7 @@ grain_fields_schema = {
     "temperature",
     "humidity",
     "temperature_object",
-    "airQuantity",
+    "air_quality",
     "fan_status"
 }
 outside_fields_schema={
