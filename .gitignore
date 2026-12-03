@@ -6,6 +6,7 @@
 .pdf
 src/PC_GateWay/.venv/
 .zip
+.bin
 
 venv/
 .venv/
