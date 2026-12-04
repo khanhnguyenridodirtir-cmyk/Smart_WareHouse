@@ -58,7 +58,6 @@ Khung nhị phân cần có phiên bản giao thức, loại gói, `node_id`, `s
 Sử dụng **JSON Lines**: mỗi gói là một đối tượng JSON UTF-8, kết thúc bằng `\n`; tốc độ mặc định 115200 baud. Đây cũng là cách lớp `SerialPC` của PC Gateway đang đọc/ghi.
 
 Ví dụ telemetry:
-<<<<<<< HEAD
 GrainNode
 ```json
 {
