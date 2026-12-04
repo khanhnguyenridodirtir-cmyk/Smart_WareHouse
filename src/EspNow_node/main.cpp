@@ -1,184 +1,290 @@
 #include <Arduino.h>
+#include <WiFi.h>
+#include <esp_now.h>
 #include <ArduinoJson.h>
 #include <time.h>
+#include <sys/time.h>
+#include "mbedtls/base64.h"
+#include "protocol.h"
 
-// ==========================================
-// CẤU HÌNH HỆ THỐNG
-// ==========================================
-#define LED_BUILTIN GPIO_NUM_2
-const char* GATEWAY_ID      = "gw-01";
-const char* OUTDOOR_NODE_ID = "outdoor-01";
-const char* GRAIN_NODE_ID   = "grain-01";
+uint8_t grainMac[6]   = {0};
+bool hasGrainPeer     = false;
 
-const unsigned long SEND_INTERVAL = 3000; // Gửi mỗi 3 giây
-const time_t BASE_TIMESTAMP = 1796200200; // 2026-12-02T08:30:00Z
+uint8_t outdoorMac[6] = {0};
+bool hasOutdoorPeer   = false;
 
-unsigned long seqOutdoor = 1;
-unsigned long seqGrain   = 1;
-unsigned long lastSend   = 0;
+volatile bool hasGrainPkt = false;
+GrainTelemetryPacket latestGrain;
 
-// Trạng thái giả lập của kho
-bool fanEnabled = false;
-float simGrainTemp = 33.5; // Nhiệt độ khối hạt khởi điểm (°C)
+volatile bool hasOutdoorPkt = false;
+OutdoorTelemetryPacket latestOutdoor;
 
-// ==========================================
-// TẠO TIMESTAMP CHUẨN UTC ISO 8601
-// ==========================================
-void generateTimestamp(char* buffer, size_t bufferSize) {
-    time_t now = BASE_TIMESTAMP + (millis() / 1000);
-    struct tm timeInfo;
-    gmtime_r(&now, &timeInfo);
-    strftime(buffer, bufferSize, "%Y-%m-%dT%H:%M:%SZ", &timeInfo);
+volatile bool hasAckPkt = false;
+CommandAckPacket latestAck;
+
+String getIsoTimestamp() {
+  time_t now;
+  time(&now);
+  if (now < 1735689600) {
+    now = 1796256000 + (millis() / 1000);
+  }
+  struct tm timeinfo;
+  gmtime_r(&now, &timeinfo);
+  char buf[25];
+  strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &timeinfo);
+  return String(buf);
 }
 
-// ==========================================
-// GỬI TELEMETRY NODE NGOÀI TRỜI
-// ==========================================
-void sendOutdoorTelemetry() {
-    char timestamp[25];
-    generateTimestamp(timestamp, sizeof(timestamp));
-
-    JsonDocument doc;
-    doc["type"]       = "telemetry";
-    doc["version"]    = 1;
-    doc["gateway_id"] = GATEWAY_ID;
-    doc["node_id"]    = OUTDOOR_NODE_ID;
-    doc["sequence"]   = seqOutdoor++;
-    doc["timestamp"]  = timestamp;
-
-    JsonObject data = doc["data"].to<JsonObject>();
-    data["temperature_out"] = round((random(280, 320) / 10.0) * 10) / 10.0;
-    data["humidity_out"]    = round((random(600, 720) / 10.0) * 10) / 10.0;
-
-    serializeJson(doc, Serial);
-    Serial.println(); // Bắt buộc xuống dòng \n cho NDJSON
-}
-
-// ==========================================
-// GỬI TELEMETRY NODE TRONG KHO + QUẠT
-// ==========================================
-void sendGrainTelemetry() {
-    // Mô phỏng vật lý: quạt TẮT thì hạt nóng lên, quạt BẬT thì hạt nguội đi
-    if (fanEnabled) {
-        simGrainTemp = max(29.0f, simGrainTemp - 0.6f);
-    } else {
-        simGrainTemp = min(38.5f, simGrainTemp + 0.5f);
+void registerPeerIfNeeded(const uint8_t *mac, bool &flag) {
+  if (!flag && !esp_now_is_peer_exist(mac)) {
+    esp_now_peer_info_t peerInfo = {};
+    memcpy(peerInfo.peer_addr, mac, 6);
+    peerInfo.channel = 0;
+    peerInfo.encrypt = false;
+    if (esp_now_add_peer(&peerInfo) == ESP_OK) {
+      flag = true;
     }
-
-    char timestamp[25];
-    generateTimestamp(timestamp, sizeof(timestamp));
-
-    JsonDocument doc;
-    doc["type"]       = "telemetry";
-    doc["version"]    = 1;
-    doc["gateway_id"] = GATEWAY_ID;
-    doc["node_id"]    = GRAIN_NODE_ID;
-    doc["sequence"]   = seqGrain++;
-    doc["timestamp"]  = timestamp;
-
-    JsonObject data = doc["data"].to<JsonObject>();
-    data["temperature"]        = round((simGrainTemp - 1.2) * 10) / 10.0;
-    data["humidity"]           = round((random(720, 820) / 10.0) * 10) / 10.0;
-    data["temperature_object"] = round(simGrainTemp * 10) / 10.0;
-    data["airQuantity"]        = round((random(350, 650) / 10.0) * 10) / 10.0;
-    data["fan_status"]         = fanEnabled ? "ON" : "OFF";
-
-    serializeJson(doc, Serial);
-    Serial.println();
+  }
 }
 
-// ==========================================
-// GỬI PHẢN HỒI COMMAND ACK VỀ PC GATEWAY
-// ==========================================
-void sendCommandAck(const char* commandId, const char* targetNodeId, bool success, const char* msg) {
-    char timestamp[25];
-    generateTimestamp(timestamp, sizeof(timestamp));
-
-    JsonDocument ackDoc;
-    ackDoc["type"]           = "command_ack";
-    ackDoc["version"]        = 1;
-    ackDoc["command_id"]     = commandId;
-    ackDoc["target_node_id"] = targetNodeId;
-    ackDoc["status"]         = success ? "acknowledged" : "failed";
-    ackDoc["timestamp"]      = timestamp;
-    ackDoc["message"]        = msg;
-
-    serializeJson(ackDoc, Serial);
-    Serial.println();
+const uint8_t *resolveTargetMac(const char *targetNodeId) {
+  if (strcmp(targetNodeId, GRAIN_NODE_ID) == 0 && hasGrainPeer) return grainMac;
+  if (strcmp(targetNodeId, OUTDOOR_NODE_ID) == 0 && hasOutdoorPeer) return outdoorMac;
+  return nullptr;
 }
 
-// ==========================================
-// NHẬN VÀ XỬ LÝ LỆNH TỪ PC GATEWAY
-// ==========================================
-void handleIncomingSerial() {
-    if (!Serial.available()) return;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *incomingData, int len) {
+  const uint8_t *mac = info->src_addr;
+#else
+void onDataRecv(const uint8_t *mac, const uint8_t *incomingData, int len) {
+#endif
+  if (len < 2 || incomingData[1] != PROTOCOL_MAGIC) return;
 
-    String rawLine = Serial.readStringUntil('\n');
-    rawLine.trim();
-    if (rawLine.isEmpty()) return;
-
-    JsonDocument cmdDoc;
-    DeserializationError err = deserializeJson(cmdDoc, rawLine);
-    if (err) {
-        return; // Bỏ qua nếu không phải JSON hợp lệ
+  uint8_t pktType = incomingData[0];
+  if (pktType == PKT_GRAIN_TELEMETRY && len == sizeof(GrainTelemetryPacket)) {
+    GrainTelemetryPacket temp;
+    memcpy(&temp, incomingData, sizeof(GrainTelemetryPacket));
+    if (temp.checksum == calcChecksum((uint8_t *)&temp, sizeof(temp))) {
+      memcpy((void *)&latestGrain, &temp, sizeof(GrainTelemetryPacket));
+      memcpy(grainMac, mac, 6);
+      hasGrainPkt = true;
     }
-
-    const char* type = cmdDoc["type"] | "";
-    if (strcmp(type, "command") != 0) {
-        return;
+  } else if (pktType == PKT_OUTDOOR_TELEMETRY && len == sizeof(OutdoorTelemetryPacket)) {
+    OutdoorTelemetryPacket temp;
+    memcpy(&temp, incomingData, sizeof(OutdoorTelemetryPacket));
+    if (temp.checksum == calcChecksum((uint8_t *)&temp, sizeof(temp))) {
+      memcpy((void *)&latestOutdoor, &temp, sizeof(OutdoorTelemetryPacket));
+      memcpy(outdoorMac, mac, 6);
+      hasOutdoorPkt = true;
     }
+  } else if (pktType == PKT_COMMAND_ACK && len == sizeof(CommandAckPacket)) {
+    CommandAckPacket temp;
+    memcpy(&temp, incomingData, sizeof(CommandAckPacket));
+    if (temp.checksum == calcChecksum((uint8_t *)&temp, sizeof(temp))) {
+      memcpy((void *)&latestAck, &temp, sizeof(CommandAckPacket));
+      hasAckPkt = true;
+    }
+  }
+}
 
-    const char* commandId    = cmdDoc["command_id"] | "unknown";
-    const char* targetNodeId = cmdDoc["target_node_id"] | "unknown";
-    const char* action       = cmdDoc["action"] | "";
+void emitAckJson(const char *cmdId, const char *nodeId, const char *status, const char *message) {
+  JsonDocument doc;
+  doc["type"]           = "command_ack";
+  doc["version"]        = PROTOCOL_VERSION;
+  doc["command_id"]     = cmdId;
+  doc["target_node_id"] = nodeId;
+  doc["status"]         = status;
+  doc["timestamp"]      = getIsoTimestamp();
+  doc["message"]        = message;
+  serializeJson(doc, Serial);
+  Serial.println();
+}
 
-    // Xử lý lệnh điều khiển quạt
+void handlePcJsonLine(const String &line) {
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, line);
+  if (err) {
+    emitAckJson("unknown", "gateway", "failed", "invalid_json");
+    return;
+  }
+
+  const char *type   = doc["type"] | "";
+  const char *cmdId  = doc["command_id"] | "";
+  const char *target = doc["target_node_id"] | GRAIN_NODE_ID;
+
+  if (strcmp(type, "command") == 0 && strcmp(doc["action"] | "", "time.sync") == 0) {
+    time_t epoch = doc["parameters"]["epoch"] | 0;
+    if (epoch > 0) {
+      struct timeval tv = {.tv_sec = epoch, .tv_usec = 0};
+      settimeofday(&tv, nullptr);
+      emitAckJson(cmdId, "gateway", "acknowledged", "time_synced");
+    }
+    return;
+  }
+
+  const uint8_t *destMac = resolveTargetMac(target);
+  if (destMac == nullptr) {
+    emitAckJson(cmdId, target, "failed", "target_node_offline");
+    return;
+  }
+
+  if (strcmp(type, "command") == 0) {
+    const char *action = doc["action"] | "";
+
     if (strcmp(action, "fan.set") == 0) {
-        if (strcmp(targetNodeId, GRAIN_NODE_ID) == 0) {
-            bool enabled = cmdDoc["parameters"]["enabled"] | false;
-            fanEnabled = enabled;
-            digitalWrite(LED_BUILTIN, fanEnabled ? HIGH : LOW);
-            sendCommandAck(
-                commandId,
-                targetNodeId,
-                true,
-                enabled ? "Fan turned ON" : "Fan turned OFF"
-            );
-        } else {
-            sendCommandAck(commandId, targetNodeId, false, "Target node not found");
-        }
+      FanCommandPacket pkt = {};
+      pkt.type       = PKT_FAN_COMMAND;
+      pkt.magic      = PROTOCOL_MAGIC;
+      strncpy(pkt.commandId, cmdId, sizeof(pkt.commandId) - 1);
+      pkt.fanEnabled = (doc["parameters"]["enabled"] | false) ? 1 : 0;
+      pkt.duration_s = doc["parameters"]["duration_s"] | 0;
+      pkt.checksum   = calcChecksum((uint8_t *)&pkt, sizeof(pkt));
+
+      if (esp_now_send(destMac, (uint8_t *)&pkt, sizeof(pkt)) != ESP_OK) {
+        emitAckJson(cmdId, target, "failed", "esp_now_send_failed");
+      }
+
+    } else if (strcmp(action, "ota.begin") == 0) {
+      OtaBeginPacket pkt = {};
+      pkt.type        = PKT_OTA_BEGIN;
+      pkt.magic       = PROTOCOL_MAGIC;
+      strncpy(pkt.commandId, cmdId, sizeof(pkt.commandId) - 1);
+      strncpy(pkt.firmwareVer, doc["parameters"]["firmware_version"] | "1.0.0", sizeof(pkt.firmwareVer) - 1);
+
+      // Sửa Lỗi 2: Đọc đúng key "size" và "chunks" từ PC Gateway (có fallback key cũ)
+      pkt.totalSize   = doc["parameters"]["size"] | (doc["parameters"]["total_size"] | 0);
+      pkt.chunkSize   = doc["parameters"]["chunk_size"] | OTA_MAX_CHUNK;
+      pkt.totalChunks = doc["parameters"]["chunks"] | (doc["parameters"]["total_chunks"] | 0);
+
+      strncpy(pkt.md5, doc["parameters"]["md5"] | "", sizeof(pkt.md5) - 1);
+      pkt.checksum    = calcChecksum((uint8_t *)&pkt, sizeof(pkt));
+
+      if (esp_now_send(destMac, (uint8_t *)&pkt, sizeof(pkt)) != ESP_OK) {
+        emitAckJson(cmdId, target, "failed", "esp_now_send_failed");
+      }
+
+    } else if (strcmp(action, "ota.chunk") == 0) {
+      // Sửa Lỗi 1: PC gửi type="command", action="ota.chunk", parameters={"i":..., "d":...}
+      JsonObject params = doc["parameters"];
+      const char *b64Data = params["d"] | (doc["data"] | "");
+      uint16_t chunkIdx   = params["i"] | (doc["index"] | 0);
+
+      OtaChunkPacket pkt = {};
+      pkt.type  = PKT_OTA_CHUNK;
+      pkt.magic = PROTOCOL_MAGIC;
+      strncpy(pkt.commandId, cmdId, sizeof(pkt.commandId) - 1);
+      pkt.index = chunkIdx;
+
+      size_t outLen = 0;
+      int rc = mbedtls_base64_decode(pkt.data, OTA_MAX_CHUNK, &outLen,
+                                     (const unsigned char *)b64Data, strlen(b64Data));
+      if (rc != 0 || outLen == 0) {
+        emitAckJson(cmdId, target, "failed", "base64_decode_failed");
+        return;
+      }
+
+      pkt.dataLen  = (uint8_t)outLen;
+      pkt.checksum = calcChecksum((uint8_t *)&pkt, sizeof(pkt));
+
+      if (esp_now_send(destMac, (uint8_t *)&pkt, sizeof(pkt)) != ESP_OK) {
+        emitAckJson(cmdId, target, "failed", "esp_now_send_failed");
+      }
+
+    } else if (strcmp(action, "ota.end") == 0) {
+      // Sửa Lỗi 3: Chuyển tiếp lệnh kết thúc OTA xuống Node
+      OtaEndPacket pkt = {};
+      pkt.type  = PKT_OTA_END;
+      pkt.magic = PROTOCOL_MAGIC;
+      strncpy(pkt.commandId, cmdId, sizeof(pkt.commandId) - 1);
+      pkt.checksum = calcChecksum((uint8_t *)&pkt, sizeof(pkt));
+
+      if (esp_now_send(destMac, (uint8_t *)&pkt, sizeof(pkt)) != ESP_OK) {
+        emitAckJson(cmdId, target, "failed", "esp_now_send_failed");
+      }
     }
-    // Xử lý giả lập lệnh OTA
-    else if (strcmp(action, "system.ota_update") == 0) {
-        sendCommandAck(commandId, targetNodeId, true, "OTA update simulated OK");
-    }
-    // Lệnh không hỗ trợ
-    else {
-        sendCommandAck(commandId, targetNodeId, false, "Unsupported action");
-    }
+  }
 }
 
-// ==========================================
-// SETUP & LOOP
-// ==========================================
 void setup() {
-    Serial.begin(115200);
-    pinMode(GPIO_NUM_2, OUTPUT);
-    Serial.setTimeout(50); // Tránh block vòng lặp khi chờ \n
-    randomSeed(analogRead(0));
-    delay(1000);
+  Serial.setRxBufferSize(1024);
+  Serial.begin(115200);
+  Serial.setTimeout(50);
+  delay(500);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+
+  if (esp_now_init() != ESP_OK) return;
+  esp_now_register_recv_cb(onDataRecv);
 }
 
 void loop() {
-    // 1. Liên tục lắng nghe lệnh từ PC Gateway gửi xuống
-    handleIncomingSerial();
+  if (hasGrainPkt) {
+    hasGrainPkt = false;
+    registerPeerIfNeeded(grainMac, hasGrainPeer);
 
-    // 2. Định kỳ gửi dữ liệu telemetry lên PC Gateway
-    unsigned long now = millis();
-    if (now - lastSend >= SEND_INTERVAL) {
-        lastSend = now;
-        sendOutdoorTelemetry();
-        delay(50); // Giãn cách nhẹ 50ms giữa 2 gói ESP-NOW
-        sendGrainTelemetry();
+    JsonDocument doc;
+    doc["type"]       = "telemetry";
+    doc["version"]    = PROTOCOL_VERSION;
+    doc["gateway_id"] = GATEWAY_ID;
+    doc["node_id"]    = GRAIN_NODE_ID;
+    doc["sequence"]   = latestGrain.seq;
+    doc["timestamp"]  = getIsoTimestamp();
+
+    JsonObject data = doc["data"].to<JsonObject>();
+    if (isnan(latestGrain.airTemp)) data["temperature"] = nullptr;
+    else data["temperature"] = roundf(latestGrain.airTemp * 100) / 100.0;
+
+    if (isnan(latestGrain.airHum)) data["humidity"] = nullptr;
+    else data["humidity"] = roundf(latestGrain.airHum * 100) / 100.0;
+
+    if (isnan(latestGrain.grainTemp)) data["temperature_object"] = nullptr;
+    else data["temperature_object"] = roundf(latestGrain.grainTemp * 100) / 100.0;
+
+    data["air_quality"] = roundf(latestGrain.airQualityPpm * 100) / 100.0;
+    data["fan_status"]  = (latestGrain.fanState == 1) ? "ON" : "OFF";
+
+    serializeJson(doc, Serial);
+    Serial.println();
+  }
+
+  if (hasOutdoorPkt) {
+    hasOutdoorPkt = false;
+    registerPeerIfNeeded(outdoorMac, hasOutdoorPeer);
+
+    JsonDocument doc;
+    doc["type"]       = "telemetry";
+    doc["version"]    = PROTOCOL_VERSION;
+    doc["gateway_id"] = GATEWAY_ID;
+    doc["node_id"]    = OUTDOOR_NODE_ID;
+    doc["sequence"]   = latestOutdoor.seq;
+    doc["timestamp"]  = getIsoTimestamp();
+
+    JsonObject data = doc["data"].to<JsonObject>();
+    data["temperature_out"] = roundf(latestOutdoor.tempOut * 100) / 100.0;
+    data["humidity_out"]    = roundf(latestOutdoor.humOut * 100) / 100.0;
+
+    serializeJson(doc, Serial);
+    Serial.println();
+  }
+
+  if (hasAckPkt) {
+    hasAckPkt = false;
+    emitAckJson(latestAck.commandId, latestAck.nodeId, latestAck.status, latestAck.message);
+  }
+
+  if (Serial.available() > 0) {
+    String line = Serial.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0) return;
+
+    if (line.startsWith("{")) {
+      handlePcJsonLine(line);
+    } else if (line == "1") {
+      handlePcJsonLine("{\"type\":\"command\",\"version\":1,\"command_id\":\"manual-on\",\"target_node_id\":\"grain-01\",\"action\":\"fan.set\",\"parameters\":{\"enabled\":true,\"duration_s\":10}}");
+    } else if (line == "0") {
+      handlePcJsonLine("{\"type\":\"command\",\"version\":1,\"command_id\":\"manual-off\",\"target_node_id\":\"grain-01\",\"action\":\"fan.set\",\"parameters\":{\"enabled\":false,\"duration_s\":0}}");
     }
+  }
 }

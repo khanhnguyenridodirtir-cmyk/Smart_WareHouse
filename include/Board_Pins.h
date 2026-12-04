@@ -14,11 +14,19 @@
 
 #if defined(DEVICE_GRAIN_NODE)
 
-#define PIN_DS18B20       4
-#define PIN_MQ135         1
+// Cảm biến nhiệt độ lương thực DS18B20 (1-Wire)
+#define PIN_DS18B20       5   // Chân D2 trên YoloUNO
 
-// DHT20 sử dụng I2C
-// Chân I2C cần xác nhận theo board.
+// Cảm biến chất lượng không khí MQ-135 (ADC qua cầu phân áp)
+#define PIN_MQ135         1   // Chân A0 trên YoloUNO
+
+// Cảm biến nhiệt độ & độ ẩm không khí DHT20 (I2C)
+#define PIN_I2C_SDA       11  // G11 - Cổng Grove I2C
+#define PIN_I2C_SCL       12  // G12 - Cổng Grove I2C
+
+// Module Mini Relay điều khiển quạt thông gió
+#define PIN_FAN_RELAY     6   // Chân D3 trên YoloUNO
+
 
 // ==========================================
 // OUTDOOR NODE - YOLO UNO
