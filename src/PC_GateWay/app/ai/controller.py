@@ -1,0 +1,154 @@
+import logging
+import time
+from typing import Any, Optional
+
+from app.ai.feature_extractor import calc_absolute_humidity, calc_paddy_emc
+from app.ai.predictor import MoldPredictor
+from app.ai.state_cache import StateCache
+from app.models.ai_result import AIResult
+
+logger = logging.getLogger(__name__)
+
+RISK_LABELS = {0: "SAFE", 1: "WARNING", 2: "DANGER"}
+
+
+class AIController:
+    """
+    Kết hợp dự đoán AI + dữ liệu ngoài trời + HealthMonitor
+    để ra quyết định điều khiển quạt thông gió an toàn.
+    """
+
+    def __init__(
+        self,
+        command_manager,
+        health_monitor=None,
+        dispatcher=None,
+        ah_margin: float = 1.5,
+        fan_cooldown_s: int = 10,
+    ) -> None:
+        self.command_manager = command_manager
+        self.health_monitor = health_monitor
+        self.dispatcher = dispatcher
+        self.ah_margin = ah_margin
+        self.fan_cooldown_s = fan_cooldown_s
+
+        self.cache = StateCache()
+        self.predictor = MoldPredictor()
+        self.latest_results: dict[str, AIResult] = {}
+        self._last_fan_cmd_time: dict[str, float] = {}
+
+    def set_simulation(self, node_id: str, override_data: Optional[dict[str, Any]]) -> Optional[AIResult]:
+        """Hàm gọi từ nút giả lập trên Dashboard để ép kịch bản ngay lập tức."""
+        self.cache.set_simulation(node_id, override_data)
+        logger.warning(
+            "Simulation mode for %s -> %s",
+            node_id,
+            "ENABLED" if override_data else "DISABLED",
+        )
+        return self.evaluate_node(node_id)
+
+    def on_telemetry(self, event: dict[str, Any]) -> None:
+        telemetry = event.get("telemetry")
+        if telemetry is None:
+            return
+
+        node_id = telemetry.device_id
+        if hasattr(telemetry, "model_dump"):
+            payload_data = telemetry.model_dump()
+        elif hasattr(telemetry, "dict"):
+            payload_data = telemetry.dict()
+        else:
+            payload_data = vars(telemetry)
+
+        self.cache.update(node_id, str(telemetry.timestamp), payload_data)
+
+        if not node_id.startswith("outdoor"):
+            self.evaluate_node(node_id, timestamp=str(telemetry.timestamp))
+
+    def evaluate_node(self, node_id: str, timestamp: str = "") -> Optional[AIResult]:
+        grain = self.cache.get_grain_state(node_id)
+        if grain is None:
+            return None
+
+        temp_air = float(grain.get("temperature", 30.0))
+        rh_in = float(grain.get("humidity", 50.0))
+        temp_obj = float(grain.get("temperature_object", temp_air))
+        air_q = float(grain.get("air_quality", 300.0))
+        fan_is_on = str(grain.get("fan_status", "OFF")).upper() == "ON"
+        temp_rate = self.cache.get_temp_rate_per_min(node_id)
+
+        risk_level, ssl_days = self.predictor.predict(temp_air, rh_in, temp_obj, air_q, temp_rate)
+        emc = calc_paddy_emc(temp_air, rh_in)
+        ah_in = round(calc_absolute_humidity(temp_air, rh_in), 2)
+
+        outdoor = self.cache.get_outdoor_state()
+        ah_out: Optional[float] = None
+        if outdoor is not None:
+            ah_out = round(
+                calc_absolute_humidity(
+                    float(outdoor["temperature_out"]),
+                    float(outdoor["humidity_out"]),
+                ),
+                2,
+            )
+
+        fan_rec, reason = self._decide_fan(risk_level, ah_in, ah_out)
+
+        result = AIResult(
+            node_id=node_id,
+            timestamp=timestamp,
+            mold_risk_level=risk_level,
+            mold_risk_label=RISK_LABELS[risk_level],
+            ssl_days=ssl_days,
+            emc=emc,
+            ah_in=ah_in,
+            ah_out=ah_out,
+            fan_recommended=fan_rec,
+            reason=reason,
+            is_simulated=self.cache.is_simulated(node_id),
+        )
+        self.latest_results[node_id] = result
+
+        self._apply_fan_control(node_id, fan_rec, fan_is_on, reason)
+
+        if self.dispatcher is not None:
+            self.dispatcher.dispatch("ai_evaluated", {"result": result})
+
+        return result
+
+    def _decide_fan(
+        self, risk_level: int, ah_in: float, ah_out: Optional[float]
+    ) -> tuple[bool, str]:
+        if risk_level == 0:
+            return False, "Điều kiện kho an toàn, không cần thông gió"
+
+        if self.health_monitor and not self.health_monitor.is_node_online("outdoor-01"):
+            return False, "Cảnh báo mốc nhưng khóa quạt do mất kết nối outdoor-01"
+
+        if ah_out is None:
+            return False, "Cảnh báo mốc nhưng chưa có dữ liệu không khí ngoài trời"
+
+        if ah_out < (ah_in - self.ah_margin):
+            return True, f"Nguy cơ mốc (Mức {risk_level}) & ngoài trời khô hơn ({ah_out} < {ah_in} g/m3) -> Bật quạt"
+
+        return False, f"Nguy cơ mốc (Mức {risk_level}) nhưng ngoài trời ẩm hơn ({ah_out} >= {ah_in} g/m3) -> Khóa quạt tránh hút ẩm"
+
+    def _apply_fan_control(
+        self, node_id: str, fan_rec: bool, fan_is_on: bool, reason: str
+    ) -> None:
+        if fan_rec == fan_is_on:
+            return
+
+        now = time.monotonic()
+        if now - self._last_fan_cmd_time.get(node_id, 0.0) < self.fan_cooldown_s:
+            return
+
+        action = "fan.on" if fan_rec else "fan.off"
+        cmd = self.command_manager.send_command(
+            target_node_id=node_id,
+            action=action,
+            parameters={"reason": reason},
+            source="ai_controller",
+        )
+        if cmd is not None:
+            self._last_fan_cmd_time[node_id] = now

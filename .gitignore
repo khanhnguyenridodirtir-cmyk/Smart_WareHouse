@@ -5,3 +5,13 @@
 .vscode/ipch
 .pdf
 src/PC_GateWay/.venv/
+.zip
+.bin
+
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+
+Smart_WareHouse.code-workspace
