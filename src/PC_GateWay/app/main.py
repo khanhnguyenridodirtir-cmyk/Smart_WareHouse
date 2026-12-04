@@ -49,16 +49,16 @@ def setup():
     dispatcher = Dispatcher()
     hooks = HookManager()
     
-    #health_monitor = HealthMonitor(
-       # database=db,
-      #  expected_nodes=["outdoor-01", "grain-01"],
-     #   offline_timeout_s=15,
-    #    dispatcher=dispatcher,
-   # )
+    health_monitor = HealthMonitor(
+        database=db,
+        expected_nodes=["outdoor-01", "grain-01"],
+        offline_timeout_s=15,
+        dispatcher=dispatcher,
+    )
     # Đăng ký luồng xử lý sự kiện vào Dispatcher
     dispatcher.register("command_ack_received", command_manager.handle_ack)
     dispatcher.register("command_ack_received", ota_manager.on_ack)
-    #dispatcher.register("telemetry_received", health_monitor.on_telemetry)
+    dispatcher.register("telemetry_received", health_monitor.on_telemetry)
     # Ví dụ gắn 1 hook theo dõi telemetry nhận được
     hooks.register(
         "telemetry_received",
@@ -70,11 +70,11 @@ def setup():
         dispatcher=dispatcher,
         hooks=hooks,
     )
-    return db, serial_client, pipeline, command_manager ,ota_manager #,health_monitor"
+    return db, serial_client, pipeline, command_manager ,ota_manager ,health_monitor
 
 
 def run():
-    db, serial_client, pipeline, command_manager , ota_manager = setup() #''', health_monitor''' 
+    db, serial_client, pipeline, command_manager , ota_manager  , health_monitor = setup()
 
     try:
         start_cli_trigger(ota_manager)
@@ -88,15 +88,8 @@ def run():
             if raw_line:
                 result = pipeline.process(raw_line)
 
-                # Test thử phản xạ tự động: nếu nhiệt độ hạt > 35°C -> gửi lệnh bật quạt
-                if getattr(result, "temperature_object", 0) > 35.0 and getattr(result, "fan_status", "") == "OFF":
-                    command_manager.send_command(
-                        target_node_id=result.device_id,
-                        action="fan.set",
-                        parameters={"enabled": True, "duration_s": 300},
-                        source="threshold_test",
-                    )
-           # health_monitor.check_nodes()  
+                
+            health_monitor.check_nodes()  
             failed_commands = command_manager.process_timeouts(RETRY_COMMAND_CONFIG)
             ota_manager.on_commands_failed(failed_commands)
     except KeyboardInterrupt:
