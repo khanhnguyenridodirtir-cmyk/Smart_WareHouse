@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Smart Warehouse — Nhà kho lương thực thông minh
 
 Hệ thống giám sát điều kiện bảo quản lương thực theo kiến trúc IoT nhiều tầng. Các node cảm biến trong và ngoài kho gửi số liệu không dây về một ESP32 tập trung bằng ESP-NOW. ESP32 chuyển tiếp dữ liệu sang PC Gateway qua cáp USB/Serial. PC Gateway thực hiện xử lý tại biên (Edge AI), lưu đệm khi mất mạng và đồng bộ dữ liệu/sự kiện lên Core IoT Server.
@@ -59,6 +58,7 @@ Khung nhị phân cần có phiên bản giao thức, loại gói, `node_id`, `s
 Sử dụng **JSON Lines**: mỗi gói là một đối tượng JSON UTF-8, kết thúc bằng `\n`; tốc độ mặc định 115200 baud. Đây cũng là cách lớp `SerialPC` của PC Gateway đang đọc/ghi.
 
 Ví dụ telemetry:
+<<<<<<< HEAD
 GrainNode
 ```json
 {
@@ -262,6 +262,8 @@ Khung nhị phân cần có phiên bản giao thức, loại gói, `node_id`, `s
 Sử dụng **JSON Lines**: mỗi gói là một đối tượng JSON UTF-8, kết thúc bằng `\n`; tốc độ mặc định 115200 baud. Đây cũng là cách lớp `SerialPC` của PC Gateway đang đọc/ghi.
 
 Ví dụ telemetry:
+=======
+>>>>>>> feature/grain-sensors
 
 ```json
 {
@@ -327,4 +329,7 @@ Tài liệu chi tiết cho PC Gateway: [src/PC_GateWay/README.md](src/PC_GateWay
 3. Hoàn thiện pipeline PC Gateway: validate → lưu hàng đợi → Edge AI/rule engine → publish/retry.
 4. Tích hợp Core IoT qua MQTT có TLS/xác thực; bổ sung giám sát tình trạng gateway/node.
 5. Tách actuator thành node riêng khi phần cứng và ngân sách cho phép.
+<<<<<<< HEAD
 >>>>>>> cf746653d9c4ef600bfa876a7eb8a57f4afc5a50
+=======
+>>>>>>> feature/grain-sensors
