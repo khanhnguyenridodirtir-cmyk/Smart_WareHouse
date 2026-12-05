@@ -6,7 +6,7 @@ from app.ai.feature_extractor import calc_absolute_humidity, calc_paddy_emc
 from app.ai.predictor import MoldPredictor
 from app.ai.state_cache import StateCache
 from app.models.ai_result import AIResult
-
+from app.core import DataflowTraffic
 logger = logging.getLogger(__name__)
 
 RISK_LABELS = {0: "SAFE", 1: "WARNING", 2: "DANGER"}
@@ -25,6 +25,7 @@ class AIController:
         dispatcher=None,
         ah_margin: float = 1.5,
         fan_cooldown_s: int = 10,
+        dataflow_traffic: Optional[DataflowTraffic] = None,
     ) -> None:
         self.command_manager = command_manager
         self.health_monitor = health_monitor
@@ -36,6 +37,7 @@ class AIController:
         self.predictor = MoldPredictor()
         self.latest_results: dict[str, AIResult] = {}
         self._last_fan_cmd_time: dict[str, float] = {}
+        self._dataflow_traffic=dataflow_traffic
 
     def set_simulation(self, node_id: str, override_data: Optional[dict[str, Any]]) -> Optional[AIResult]:
         """Hàm gọi từ nút giả lập trên Dashboard để ép kịch bản ngay lập tức."""
@@ -78,12 +80,26 @@ class AIController:
         temp_rate = self.cache.get_temp_rate_per_min(node_id)
 
         risk_level, ssl_days = self.predictor.predict(temp_air, rh_in, temp_obj, air_q, temp_rate)
+
+        # Lớp bảo vệ vật lý (Safety Guard) bắt lỗi quá nhiệt ngoài vùng huấn luyện của model
+
+        overheat_note = ""
+        if temp_air >= 50.0 or temp_obj >= 50.0:
+            risk_level = max(risk_level, 2)
+            ssl_days = min(ssl_days, 3.0)
+            overheat_note = f"QUÁ NHIỆT nghiêm trọng ({temp_air}°C / hạt {temp_obj}°C)! "
+        elif temp_air >= 42.0 or temp_obj >= 45.0:
+            risk_level = max(risk_level, 1)
+            ssl_days = min(ssl_days, 14.0)
+            overheat_note = f"Cảnh báo nhiệt độ cao ({temp_air}°C / hạt {temp_obj}°C). "
         emc = calc_paddy_emc(temp_air, rh_in)
         ah_in = round(calc_absolute_humidity(temp_air, rh_in), 2)
 
         outdoor = self.cache.get_outdoor_state()
         ah_out: Optional[float] = None
+        temp_out: Optional[float] = None
         if outdoor is not None:
+            temp_out=float(outdoor["temperature_out"])
             ah_out = round(
                 calc_absolute_humidity(
                     float(outdoor["temperature_out"]),
@@ -92,8 +108,11 @@ class AIController:
                 2,
             )
 
-        fan_rec, reason = self._decide_fan(risk_level, ah_in, ah_out)
-
+        fan_rec, reason = self._decide_fan(
+            risk_level, ah_in, ah_out, temp_air, temp_obj, temp_out
+        )
+        if overheat_note:
+            reason = overheat_note + reason
         result = AIResult(
             node_id=node_id,
             timestamp=timestamp,
@@ -117,8 +136,24 @@ class AIController:
         return result
 
     def _decide_fan(
-        self, risk_level: int, ah_in: float, ah_out: Optional[float]
+        self,
+        risk_level: int,
+        ah_in: float,
+        ah_out: Optional[float],
+        temp_air: float = 30.0,
+        temp_obj: float = 30.0,
+        temp_out: Optional[float] = None,
     ) -> tuple[bool, str]:
+        is_overheat = temp_air >= 45.0 or temp_obj >= 45.0
+        is_critical_heat = temp_air >= 50.0 or temp_obj >= 50.0
+
+        # Ưu tiên xả nhiệt khẩn cấp khi kho quá nóng (vượt qua khóa độ ẩm)
+        if is_overheat:
+            if temp_out is not None and temp_out < (temp_air - 3.0):
+                return True, f"Quá nhiệt ({temp_air}°C) & ngoài trời mát hơn ({temp_out}°C) -> Bật quạt xả nhiệt khẩn cấp"
+            if is_critical_heat and temp_out is None:
+                return True, f"Quá nhiệt nghiêm trọng ({temp_air}°C, mất outdoor-01) -> Bật quạt thông gió khẩn cấp"
+
         if risk_level == 0:
             return False, "Điều kiện kho an toàn, không cần thông gió"
 
@@ -138,7 +173,8 @@ class AIController:
     ) -> None:
         if fan_rec == fan_is_on:
             return
-
+        if self._dataflow_traffic is not None and not self._dataflow_traffic.can_ai_control(node_id):
+            return  # Đang trong thời gian giữ quyền thủ công từ người dùng
         now = time.monotonic()
         if now - self._last_fan_cmd_time.get(node_id, 0.0) < self.fan_cooldown_s:
             return
@@ -146,9 +182,12 @@ class AIController:
         action = "fan.on" if fan_rec else "fan.off"
         cmd = self.command_manager.send_command(
             target_node_id=node_id,
-            action=action,
-            parameters={"reason": reason},
-            source="ai_controller",
+            action="fan.set",
+            parameters={
+                "enabled": fan_rec,
+                "duration_s": 0,
+                "reason": reason,
+            },
         )
         if cmd is not None:
             self._last_fan_cmd_time[node_id] = now

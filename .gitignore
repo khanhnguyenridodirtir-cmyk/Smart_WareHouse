@@ -13,5 +13,10 @@ venv/
 env/
 __pycache__/
 *.py[cod]
+<<<<<<< HEAD
 
 Smart_WareHouse.code-workspace
+=======
+.env
+Smart_WareHouse.code-workspace
+>>>>>>> feature/espnow-pcGateway
