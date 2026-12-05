@@ -8,8 +8,8 @@ def test_outdoor_mapping():
         "node_id": "outdoor-01",
         "timestamp": "2026-12-02T03:00:00Z",
         "data": {
-            "temperature_c": 32.0,
-            "humidity_pct": 70.5
+            "temperature_out": 32.0,
+            "humidity_out": 70.5
         }
     }
 
@@ -29,9 +29,9 @@ def test_grain_mapping():
         "node_id": "grain-01",
         "timestamp": "2026-12-02T03:00:00Z",
         "data": {
-            "tem": 30.0,
+            "temperature": 30.0,
             "humidity": 65.0,
-            "tem_object": 28.0,
+            "temperature_object": 28.0,
             "air_quality": 60.0,
             "fan_status": "ON"
         }

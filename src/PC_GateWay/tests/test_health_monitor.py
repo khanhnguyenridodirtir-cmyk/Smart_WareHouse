@@ -23,7 +23,7 @@ def make_telemetry_json(node_id: str, sequence: int) -> str:
             "temperature": 33.0,
             "humidity": 76.0,
             "temperature_object": 34.2,
-            "airQuantity": 45.0,
+            "air_quality": 45.0,
             "fan_status": "OFF",
         }
 
