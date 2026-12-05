@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Granary — Local Warehouse SCADA</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <!-- THANH TRẠNG THÁI TRÊN CÙNG + TRẠM THỜI TIẾT NGOÀI TRỜI DÙNG CHUNG -->
+  <header class="topbar">
+    <div>
+      <div style="font-size: 1.15rem; font-weight: 800; letter-spacing: 0.02em;">
+        SMART GRANARY // TRẠM GIÁM SÁT KHO HẠT
+      </div>
+      <div style="font-size: 0.8rem; color: #94a3b8; margin-top: 2px;">
+        <span id="gw-serial">Serial: --</span> &nbsp;|&nbsp;
+        <span id="gw-cloud">CoreIoT: --</span> &nbsp;|&nbsp;
+        <span id="gw-ws">Live WS: Đang kết nối...</span>
+      </div>
+    </div>
+
+    <!-- Trạm ngoài trời dùng chung cho mọi kho -->
+    <div class="outdoor-widget">
+      <div>
+        <div style="font-size: 0.72rem; text-transform: uppercase; color: #94a3b8; font-weight: 700;">
+          Trạm ngoài trời (outdoor-01)
+        </div>
+        <div style="margin-top: 2px;">
+          <span id="outdoor-status" class="badge badge-offline">OFFLINE</span>
+        </div>
+      </div>
+      <div style="border-left: 1px solid #334155; padding-left: 14px;">
+        <div style="font-size: 0.75rem; color: #cbd5e1;">Nhiệt độ</div>
+        <div id="outdoor-temp" style="font-size: 1.35rem; font-weight: 800; color: #38bdf8;">--.- °C</div>
+      </div>
+      <div style="border-left: 1px solid #334155; padding-left: 14px;">
+        <div style="font-size: 0.75rem; color: #cbd5e1;">Độ ẩm</div>
+        <div id="outdoor-hum" style="font-size: 1.35rem; font-weight: 800; color: #34d399;">--.- %</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- DẢI THẺ CHỌN KHO ĐỘNG (TỰ SINH KHI CÓ NODE GRAIN-* MỚI) -->
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+      <h2 style="margin: 0; font-size: 1rem; text-transform: uppercase; color: #334155;">
+        Danh sách khu kho (<span id="zone-count">0</span> kho) — Bấm vào kho để xem chi tiết
+      </h2>
+    </div>
+    <section id="zone-strip" class="zone-strip"></section>
+
+    <!-- KHU VỰC LÀM VIỆC CHI TIẾT CỦA KHO ĐANG CHỌN -->
+    <section id="focused-workspace">
+      <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;">
+        <div>
+          <span id="active-zone-title" style="font-size: 1.4rem; font-weight: 800;">Kho 1 (grain-01)</span>
+          <span id="active-zone-online" class="badge badge-offline" style="margin-left: 8px;">OFFLINE</span>
+          <span id="active-zone-sim" class="badge badge-warning" style="display: none; margin-left: 6px;">ĐANG GIẢ LẬP</span>
+        </div>
+        <div style="font-size: 0.85rem; color: #475569;">
+          Cập nhật gần nhất: <strong id="active-zone-updated">--:--:--</strong>
+        </div>
+      </div>
+
+      <!-- 4 THÔNG SỐ LỚN -->
+      <div class="kpi-grid">
+        <div class="card">
+          <div style="font-size: 0.82rem; font-weight: 700; color: #475569;">NHIỆT ĐỘ KHÔNG KHÍ KHO</div>
+          <div id="kpi-air-temp" class="kpi-value" style="color: #0f172a;">--.- °C</div>
+        </div>
+        <div class="card">
+          <div style="font-size: 0.82rem; font-weight: 700; color: #475569;">NHIỆT ĐỘ KHỐI HẠT</div>
+          <div id="kpi-grain-temp" class="kpi-value" style="color: #b45309;">--.- °C</div>
+        </div>
+        <div class="card">
+          <div style="font-size: 0.82rem; font-weight: 700; color: #475569;">ĐỘ ẨM TRONG KHO</div>
+          <div id="kpi-humidity" class="kpi-value" style="color: #0369a1;">--.- %</div>
+        </div>
+        <div class="card">
+          <div style="font-size: 0.82rem; font-weight: 700; color: #475569;">CHẤT LƯỢNG KHÔNG KHÍ</div>
+          <div id="kpi-air-quality" class="kpi-value" style="color: #4338ca;">-- ppm</div>
+        </div>
+      </div>
+
+      <!-- PHÂN TÍCH AI + ĐIỀU KHIỂN QUẠT THÔNG GIÓ -->
+      <div class="workspace-grid">
+        <!-- Cột trái: Đánh giá AI & Biểu đồ -->
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <strong style="font-size: 1rem;">PHÂN TÍCH NGUY CƠ NẤM MỐC (AI)</strong>
+            <span id="ai-risk-badge" class="badge badge-safe">SAFE</span>
+          </div>
+
+          <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; background: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 12px;">
+            <div>
+              <div style="font-size: 0.75rem; color: #64748b;">An toàn còn lại</div>
+              <div id="ai-ssl" style="font-size: 1.15rem; font-weight: 800;">-- ngày</div>
+            </div>
+            <div>
+              <div style="font-size: 0.75rem; color: #64748b;">Độ ẩm cân bằng (EMC)</div>
+              <div id="ai-emc" style="font-size: 1.15rem; font-weight: 800;">-- %</div>
+            </div>
+            <div>
+              <div style="font-size: 0.75rem; color: #64748b;">Độ ẩm tuyệt đối (Trong / Ngoài)</div>
+              <div id="ai-ah" style="font-size: 1.05rem; font-weight: 800;">-- / -- g/m³</div>
+            </div>
+          </div>
+
+          <div id="ai-reason" style="background: #eff6ff; border-left: 4px solid #2563eb; padding: 10px 12px; border-radius: 6px; font-size: 0.9rem; color: #1e3a8a; margin-bottom: 14px;">
+            Chờ dữ liệu đánh giá từ mô hình AI...
+          </div>
+
+          <div style="height: 220px;">
+            <canvas id="zone-chart"></canvas>
+          </div>
+        </div>
+
+        <!-- Cột phải: Điều khiển quạt & Trọng tài AUTO / MANUAL -->
+        <div class="card" style="display: flex; flex-direction: column; justify-content: space-between;">
+          <div>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+              <strong style="font-size: 1rem;">ĐIỀU KHIỂN QUẠT THÔNG GIÓ</strong>
+              <span id="control-mode-badge" class="badge badge-safe">AUTO (AI)</span>
+            </div>
+
+            <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 16px; text-align: center; margin-bottom: 16px;">
+              <div style="font-size: 0.8rem; color: #64748b; font-weight: 700;">TRẠNG THÁI QUẠT HIỆN TẠI</div>
+              <div id="fan-state-text" style="font-size: 1.8rem; font-weight: 900; margin-top: 4px; color: #475569;">
+                ĐANG TẮT
+              </div>
+              <div id="manual-countdown" style="font-size: 0.85rem; color: #b45309; font-weight: 700; margin-top: 6px; min-height: 20px;"></div>
+            </div>
+
+            <div style="margin-bottom: 14px;">
+              <label for="hold-duration" style="display: block; font-size: 0.85rem; font-weight: 700; margin-bottom: 6px;">
+                Thời gian giữ quyền thủ công (khóa AI tự động):
+              </label>
+              <select id="hold-duration" style="width: 100%; padding: 9px 10px; border-radius: 8px; border: 1.5px solid #cbd5e1; font-size: 0.92rem;">
+                <option value="60">60 giây (1 phút)</option>
+                <option value="120" selected>120 giây (2 phút - Mặc định)</option>
+                <option value="300">300 giây (5 phút)</option>
+                <option value="600">600 giây (10 phút)</option>
+              </select>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+              <button id="btn-fan-on" class="btn btn-on" onclick="sendFanControl(true)">BẬT QUẠT</button>
+              <button id="btn-fan-off" class="btn btn-off" onclick="sendFanControl(false)">TẮT QUẠT</button>
+            </div>
+            <button id="btn-fan-auto" class="btn btn-auto" style="width: 100%;" onclick="releaseAutoMode()">
+              TRẢ QUYỀN VỀ CHẾ ĐỘ AI (AUTO)
+            </button>
+          </div>
+
+          <div id="fan-feedback" style="margin-top: 12px; font-size: 0.85rem; font-weight: 600; color: #334155;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CÔNG CỤ KỸ THUẬT: TRẠM NẠP OTA & PHÒNG GIẢ LẬP AI -->
+    <section class="tools-grid">
+      <!-- 1. Bộ nạp OTA -->
+      <div class="card">
+        <strong style="font-size: 1rem; display: block; margin-bottom: 12px;">
+          TRẠM NẠP FIRMWARE TỪ XA (OTA OVER ESP-NOW)
+        </strong>
+
+        <div style="display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; margin-bottom: 12px;">
+          <div>
+            <label for="ota-node-select" style="display: block; font-size: 0.82rem; font-weight: 700; margin-bottom: 4px;">
+              1. Chọn Node đích
+            </label>
+            <select id="ota-node-select" style="width: 100%; padding: 9px; border-radius: 8px; border: 1.5px solid #cbd5e1;"></select>
+          </div>
+
+          <div>
+            <label for="ota-file-input" style="display: block; font-size: 0.82rem; font-weight: 700; margin-bottom: 4px;">
+              2. Chọn file Firmware (.bin)
+            </label>
+            <input id="ota-file-input" type="file" accept=".bin" style="width: 100%; padding: 6px; border: 1.5px solid #cbd5e1; border-radius: 8px; background: #f8fafc;" />
+          </div>
+        </div>
+
+        <button id="btn-ota-start" class="btn btn-secondary" style="width: 100%;" onclick="uploadAndStartOTA()">
+          NẠP FIRMWARE XUỐNG MẠCH
+        </button>
+
+        <div style="margin-top: 12px;">
+          <div style="display: flex; justify-content: space-between; font-size: 0.83rem; font-weight: 700;">
+            <span id="ota-status-label">Trạng thái: Sẵn sàng (IDLE)</span>
+            <span id="ota-percent-label">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="ota-progress-bar" class="progress-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Phòng giả lập AI -->
+      <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <strong style="font-size: 1rem;">PHÒNG GIẢ LẬP CẢM BIẾN (TEST AI)</strong>
+          <span style="font-size: 0.8rem; color: #64748b;">Áp dụng cho kho đang chọn</span>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;">
+          <div>
+            <label style="font-size: 0.8rem; font-weight: 700;">Nhiệt không khí (°C)</label>
+            <input id="sim-temp" type="number" step="0.5" value="34.0" style="width: 100%; padding: 7px; border: 1.5px solid #cbd5e1; border-radius: 6px;" />
+          </div>
+          <div>
+            <label style="font-size: 0.8rem; font-weight: 700;">Độ ẩm trong kho (%)</label>
+            <input id="sim-hum" type="number" step="1" value="88.0" style="width: 100%; padding: 7px; border: 1.5px solid #cbd5e1; border-radius: 6px;" />
+          </div>
+          <div>
+            <label style="font-size: 0.8rem; font-weight: 700;">Nhiệt khối hạt (°C)</label>
+            <input id="sim-grain-temp" type="number" step="0.5" value="37.5" style="width: 100%; padding: 7px; border: 1.5px solid #cbd5e1; border-radius: 6px;" />
+          </div>
+          <div>
+            <label style="font-size: 0.8rem; font-weight: 700;">Chất lượng khí (ppm)</label>
+            <input id="sim-air" type="number" step="50" value="1100" style="width: 100%; padding: 7px; border: 1.5px solid #cbd5e1; border-radius: 6px;" />
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <button class="btn btn-auto" onclick="applySimulation(true)">CHẠY GIẢ LẬP</button>
+          <button class="btn btn-off" onclick="applySimulation(false)">TẮT GIẢ LẬP</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- NHẬT KÝ LỆNH ĐIỀU KHIỂN & PHẢN HỒI ACK -->
+    <section class="card">
+      <strong style="font-size: 1rem; display: block; margin-bottom: 10px;">
+        NHẬT KÝ LỆNH VẬN HÀNH GẦN ĐÂY
+      </strong>
+      <div style="overflow-x: auto;">
+        <table class="log-table">
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Node đích</th>
+              <th>Hành động</th>
+              <th>Chi tiết</th>
+              <th>Nguồn lệnh</th>
+              <th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody id="command-log-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
