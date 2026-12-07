@@ -138,8 +138,24 @@ function renderZoneStrip() {
 }
 
 function renderFocusedZone() {
+  const removeBtn = document.getElementById("btn-remove-zone");
   const z = state.zones[state.selectedNodeId];
-  if (!z) return;
+  if (removeBtn) removeBtn.disabled = !z;
+  if (!z) {
+    document.getElementById("active-zone-title").textContent = "Chưa có kho nào được đăng ký";
+    const onlineBadge = document.getElementById("active-zone-online");
+    onlineBadge.textContent = "OFFLINE";
+    onlineBadge.className = "badge badge-offline";
+    document.getElementById("active-zone-sim").style.display = "none";
+    document.getElementById("active-zone-updated").textContent = "--:--:--";
+    document.getElementById("kpi-air-temp").textContent = "--.- °C";
+    document.getElementById("kpi-grain-temp").textContent = "--.- °C";
+    document.getElementById("kpi-humidity").textContent = "--.- %";
+    document.getElementById("kpi-air-quality").textContent = "-- ppm";
+    document.getElementById("fan-state-text").textContent = "ĐANG TẮT";
+    document.getElementById("fan-state-text").style.color = "#475569";
+    return;
+  }
 
   document.getElementById("active-zone-title").textContent = `${z.display_name} (${z.node_id})`;
   const onlineBadge = document.getElementById("active-zone-online");
@@ -321,6 +337,82 @@ async function uploadAndStartOTA() {
   label.textContent = data.message || "";
 }
 
+async function registerWarehouseNode() {
+  const input = document.getElementById("new-node-id");
+  const feedback = document.getElementById("register-node-feedback");
+  const nodeId = (input.value || "").trim();
+  if (!nodeId) {
+    feedback.textContent = "Nhập mã node (VD: grain-02)";
+    feedback.style.color = "#b45309";
+    return;
+  }
+  try {
+    const res = await fetch("/api/nodes/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: nodeId }),
+    });
+    const data = await res.json();
+    feedback.textContent = data.message || "";
+    feedback.style.color = data.ok ? "#15803d" : "#b91c1c";
+    if (data.ok) {
+      input.value = "";
+      if (data.zone) {
+        upsertZone(data.zone);
+        syncOtaNodeDropdown();
+        selectZone(data.zone.node_id);
+      }
+    }
+  } catch (err) {
+    feedback.textContent = "Lỗi kết nối Local Server";
+    feedback.style.color = "#b91c1c";
+  }
+}
+
+async function removeSelectedZone() {
+  const feedback = document.getElementById("register-node-feedback");
+  const nodeId = state.selectedNodeId;
+  if (!nodeId) {
+    feedback.textContent = "Vui lòng chọn một kho để xóa.";
+    feedback.style.color = "#b45309";
+    return;
+  }
+  try {
+    const res = await fetch("/api/nodes/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: nodeId }),
+    });
+    const data = await res.json();
+    feedback.textContent = data.message || "";
+    feedback.style.color = data.ok ? "#15803d" : "#b91c1c";
+    if (data.ok) {
+      removeZoneLocal(nodeId);
+    }
+  } catch (err) {
+    feedback.textContent = "Lỗi kết nối Local Server";
+    feedback.style.color = "#b91c1c";
+  }
+}
+
+function removeZoneLocal(nodeId) {
+  delete state.zones[nodeId];
+  state.zoneOrder = state.zoneOrder.filter((id) => id !== nodeId);
+  if (state.selectedNodeId === nodeId) {
+    state.selectedNodeId = state.zoneOrder[0] || null;
+  }
+  syncOtaNodeDropdown();
+  renderZoneStrip();
+  renderFocusedZone();
+  if (state.selectedNodeId) {
+    loadChartHistory(state.selectedNodeId);
+  } else if (state.chart) {
+    state.chart.data.labels = [];
+    state.chart.data.datasets.forEach((ds) => (ds.data = []));
+    state.chart.update();
+  }
+}
+
 function connectWebSocket() {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
@@ -378,6 +470,10 @@ function connectWebSocket() {
       });
       renderZoneStrip();
       renderFocusedZone();
+    } else if (msg.event === "zone_removed") {
+      if (msg.data?.node_id) {
+        removeZoneLocal(msg.data.node_id);
+      }
     } else if (msg.event === "ota_progress") {
       renderOtaStatus(msg.data);
     } else if (msg.event === "command_log") {

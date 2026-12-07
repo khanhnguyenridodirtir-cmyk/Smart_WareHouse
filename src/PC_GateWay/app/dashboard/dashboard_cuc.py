@@ -23,6 +23,7 @@ class Dashboard_CUC:
         host: str = "127.0.0.1",
         port: int = 8000,
     ) -> None:
+        self._health_monitor = health_monitor
         self.transformer = DashboardTransform()
         self.command = DashboardCommand(
             command_manager=command_manager,
@@ -30,6 +31,7 @@ class Dashboard_CUC:
             transformer=self.transformer,
             ota_manager=ota_manager,
             ai_controller=ai_controller,
+            health_monitor=health_monitor,
         )
         self.server = DashboardServer(
             transformer=self.transformer,
@@ -42,11 +44,7 @@ class Dashboard_CUC:
             port=port,
         )
 
-        # Khởi tạo sẵn các kho đã khai báo trong HealthMonitor (nếu có);
-        # mọi node grain-* mới xuất hiện sau đó vẫn tự động sinh thẻ mới.
-        if DEBUG_MODE:
-            for node_id in ("grain-01", "grain-02"):
-                self.transformer.register_known_node(node_id)
+        # Chỉ khởi tạo sẵn các kho đã khai báo trong HealthMonitor (nếu có)
         if health_monitor is not None:
             for node_id in getattr(health_monitor, "expected_nodes", []):
                 self.transformer.register_known_node(str(node_id))
@@ -74,6 +72,13 @@ class Dashboard_CUC:
             payload = self.transformer.to_dict(event.get("data", event))
 
         if not node_id or not payload:
+            return
+
+        if (
+            self._health_monitor is not None
+            and not node_id.startswith("outdoor")
+            and node_id not in self._health_monitor.expected_nodes
+        ):
             return
 
         updated = self.transformer.update_telemetry(node_id, payload)

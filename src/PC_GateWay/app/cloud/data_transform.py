@@ -20,6 +20,7 @@ class DataTransform:
 
     @staticmethod
     def _normalize_bool(value: Any) -> bool:
+        value = getattr(value, "value", value)
         if isinstance(value, bool):
             return value
         if isinstance(value, (int, float)):

@@ -39,8 +39,8 @@ RETRY_COMMAND_CONFIG = {
 
 # OTA
 OTA_CONFIG = {
-    "chunk_size": 192,
-    "ack_timeout_s": 5,
-    "begin_timeout_s": 10,
+    "chunk_size":192,          # 60 bytes raw -> 120 chars Base64 -> tổng JSON < 245 bytes (chuẩn ESP-NOW)
+    "ack_timeout_s": 5,        # Thời gian chờ ACK cho mỗi gói OTA
+    "begin_timeout_s": 10,     # Thời gian chờ xóa Flash khi bắt đầu OTA
     "download_dir": "data/firmware",
 }

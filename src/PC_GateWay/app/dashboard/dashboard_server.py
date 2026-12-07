@@ -30,6 +30,10 @@ class SimulationRequest(BaseModel):
     overrides: Optional[dict[str, Any]] = None
 
 
+class RegisterNodeRequest(BaseModel):
+    node_id: str
+
+
 class DashboardServer:
     """Web Server cục bộ (FastAPI + WebSocket) chạy nền cùng tiến trình PC Gateway."""
 
@@ -110,6 +114,34 @@ class DashboardServer:
         @app.post("/api/simulation")
         async def post_simulation(req: SimulationRequest) -> JSONResponse:
             res = self._command.set_simulation(req.node_id, req.enabled, req.overrides)
+            if res.get("log"):
+                await self._broadcast_async({"event": "command_log", "data": res["log"]})
+            return JSONResponse(status_code=200 if res["ok"] else 400, content=res)
+
+        @app.post("/api/nodes/register")
+        async def post_register_node(req: RegisterNodeRequest) -> JSONResponse:
+            res = self._command.register_node(req.node_id)
+            if res.get("zone"):
+                await self._broadcast_async(
+                    {
+                        "event": "node_status_updated",
+                        "data": {"type": "zone", "zone": res["zone"]},
+                    }
+                )
+            if res.get("log"):
+                await self._broadcast_async({"event": "command_log", "data": res["log"]})
+            return JSONResponse(status_code=200 if res["ok"] else 400, content=res)
+
+        @app.post("/api/nodes/remove")
+        async def post_remove_node(req: RegisterNodeRequest) -> JSONResponse:
+            res = self._command.remove_node(req.node_id)
+            if res.get("ok"):
+                await self._broadcast_async(
+                    {
+                        "event": "zone_removed",
+                        "data": {"node_id": res["node_id"]},
+                    }
+                )
             if res.get("log"):
                 await self._broadcast_async({"event": "command_log", "data": res["log"]})
             return JSONResponse(status_code=200 if res["ok"] else 400, content=res)
