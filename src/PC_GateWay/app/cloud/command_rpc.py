@@ -52,10 +52,12 @@ class CommandRPC:
 
         handler = self._handlers.get(parsed["method"])
         if not handler:
+            logger.warning("[CommandRPC] Method chưa hỗ trợ: %r (parsed=%s)", parsed["method"], parsed)
             packets = self._transformer.build_rpc_ack_packets(
                 parsed["request_id"], parsed, success=False, error="Unsupported method"
             )
             for out_topic, out_payload in packets:
+                logger.info("[CommandRPC] Gửi RPC error lên %r: %s", out_topic, out_payload)
                 self._cloud.publish(out_topic, out_payload)
             return
 
@@ -101,7 +103,7 @@ class CommandRPC:
 
     def handle_command_ack(self, ack_event: dict[str, Any]) -> None:
         """Đối chiếu ACK từ phần cứng; nếu thuộc phiên RPC thì đóng gói phản hồi lên Cloud."""
-        raw = ack_event.get("ack", ack_event)
+        raw = ack_event.model_dump() if hasattr(ack_event, "model_dump") else ack_event.get("ack", ack_event)
         cmd_id = self._extract_cmd_id(raw)
         if not cmd_id:
             return

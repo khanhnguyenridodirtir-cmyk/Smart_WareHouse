@@ -44,7 +44,7 @@ class CommandManager:
             if ttl_seconds is not None
             else RETRY_COMMAND_CONFIG.get("ttl_seconds", 10)
         )
-        command_id = f"cmd-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6]}"
+        command_id = f"cmd-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:10]}"
 
         command = Command(
             command_id=command_id,

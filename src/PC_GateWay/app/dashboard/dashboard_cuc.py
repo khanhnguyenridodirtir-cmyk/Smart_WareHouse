@@ -110,7 +110,7 @@ class Dashboard_CUC:
         self.server.broadcast_threadsafe({"event": "node_status_updated", "data": updated})
 
     def on_command_ack_received(self, event: dict[str, Any]) -> None:
-        raw = event.get("ack", event)
+        raw = event.model_dump() if hasattr(event, "model_dump") else event.get("ack", event)
         if isinstance(raw, dict):
             cmd_id = str(raw.get("command_id") or raw.get("cmd_id") or "")
             status = str(raw.get("status", "ACK_OK"))

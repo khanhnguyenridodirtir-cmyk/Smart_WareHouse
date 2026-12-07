@@ -30,6 +30,7 @@ class CloudCoreIoT:
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
         self._client.on_message = self._on_message
+        self._client.on_log = self._on_log
 
     def set_message_callback(
         self, callback: Optional[Callable[[str, dict[str, Any]], None]]
@@ -71,20 +72,25 @@ class CloudCoreIoT:
             logger.error("[CloudCoreIoT] Lỗi publish tới %s: %s", topic, exc)
             return False
 
+    def _on_log(self, client, userdata, level, buf) -> None:
+        logger.info("[MQTT-WIRE] %s", buf)
+
     def _on_connect(self, client, userdata, flags, reason_code, properties=None) -> None:
         if reason_code == 0 or str(reason_code) == "Success":
             self._is_connected = True
-            client.subscribe(RPC_REQUEST_TOPIC, qos=1)
-            logger.info("[CloudCoreIoT] Đã kết nối và subscribe %s", RPC_REQUEST_TOPIC)
+            topic = RPC_REQUEST_TOPIC.strip()
+            client.subscribe(topic, qos=1)
+            logger.info("[CloudCoreIoT] Đã kết nối và subscribe %r", topic)
         else:
             self._is_connected = False
             logger.warning("[CloudCoreIoT] Kết nối bị từ chối, mã lỗi: %s", reason_code)
 
-    def _on_disconnect(self, client, userdata, flags, reason_code, properties=None) -> None:
-        self._is_connected = False
-        logger.warning("[CloudCoreIoT] Mất kết nối CoreIoT (code=%s), tự động thử nối lại...", reason_code)
-
     def _on_message(self, client, userdata, msg) -> None:
+        logger.info(
+            "[CloudCoreIoT] Nhận tin từ %s: %s",
+            msg.topic,
+            msg.payload.decode("utf-8", errors="replace"),
+        )
         if not self._on_message_callback:
             return
         try:
@@ -93,3 +99,7 @@ class CloudCoreIoT:
                 self._on_message_callback(msg.topic, payload)
         except Exception as exc:
             logger.error("[CloudCoreIoT] Gói tin nhận từ %s không hợp lệ: %s", msg.topic, exc)
+
+    def _on_disconnect(self, client, userdata, flags, reason_code, properties=None) -> None:
+        self._is_connected = False
+        logger.warning("[CloudCoreIoT] Mất kết nối CoreIoT (code=%s), tự động thử nối lại...", reason_code)

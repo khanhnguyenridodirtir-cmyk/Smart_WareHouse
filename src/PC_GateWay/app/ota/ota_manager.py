@@ -27,7 +27,7 @@ class OTAManager:
 
     def __init__(self, command_manager, config: dict = OTA_CONFIG) -> None:
         self.command_manager = command_manager
-        self.chunk_size: int = config.get("chunk_size", 90)
+        self.chunk_size: int = config.get("chunk_size", 180)
         self.ack_timeout_s: int = config.get("ack_timeout_s", 5)
         self.begin_timeout_s: int = config.get("begin_timeout_s", 10)
 
