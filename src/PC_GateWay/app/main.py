@@ -82,7 +82,7 @@ def setup():
 
     health_monitor = HealthMonitor(
         database=db,
-        expected_nodes=["outdoor-01", "grain-01"],
+        expected_nodes=["outdoor-01"],
         offline_timeout_s=15,
         dispatcher=dispatcher,
     )

@@ -48,7 +48,7 @@ class CoreIoT_CUC:
         if isinstance(obj, dict):
             return obj
         if hasattr(obj, "model_dump"):
-            return obj.model_dump()
+            return obj.model_dump(mode="json")
         if hasattr(obj, "dict"):
             return obj.dict()
         return vars(obj)

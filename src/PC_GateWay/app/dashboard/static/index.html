@@ -44,10 +44,16 @@
 
   <main class="container">
     <!-- DẢI THẺ CHỌN KHO ĐỘNG (TỰ SINH KHI CÓ NODE GRAIN-* MỚI) -->
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+    <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px;">
       <h2 style="margin: 0; font-size: 1rem; text-transform: uppercase; color: #334155;">
         Danh sách khu kho (<span id="zone-count">0</span> kho) — Bấm vào kho để xem chi tiết
       </h2>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <input id="new-node-id" type="text" placeholder="VD: grain-01" style="padding: 6px 10px; border-radius: 6px; border: 1.5px solid #cbd5e1; font-size: 0.85rem; width: 150px;" />
+        <button class="btn btn-auto" style="padding: 6px 12px; font-size: 0.85rem;" onclick="registerWarehouseNode()">+ Thêm kho</button>
+        <button id="btn-remove-zone" class="btn btn-off" style="padding: 6px 12px; font-size: 0.85rem;" onclick="removeSelectedZone()" disabled>Xóa kho đang chọn</button>
+        <span id="register-node-feedback" style="font-size: 0.82rem; font-weight: 600;"></span>
+      </div>
     </div>
     <section id="zone-strip" class="zone-strip"></section>
 
@@ -55,7 +61,7 @@
     <section id="focused-workspace">
       <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;">
         <div>
-          <span id="active-zone-title" style="font-size: 1.4rem; font-weight: 800;">Kho 1 (grain-01)</span>
+          <span id="active-zone-title" style="font-size: 1.4rem; font-weight: 800;">Chưa có kho nào được đăng ký</span>
           <span id="active-zone-online" class="badge badge-offline" style="margin-left: 8px;">OFFLINE</span>
           <span id="active-zone-sim" class="badge badge-warning" style="display: none; margin-left: 6px;">ĐANG GIẢ LẬP</span>
         </div>

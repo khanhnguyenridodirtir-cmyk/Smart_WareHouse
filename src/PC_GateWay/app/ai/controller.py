@@ -56,7 +56,7 @@ class AIController:
 
         node_id = telemetry.device_id
         if hasattr(telemetry, "model_dump"):
-            payload_data = telemetry.model_dump()
+            payload_data = telemetry.model_dump(mode="json")
         elif hasattr(telemetry, "dict"):
             payload_data = telemetry.dict()
         else:
@@ -76,7 +76,8 @@ class AIController:
         rh_in = float(grain.get("humidity", 50.0))
         temp_obj = float(grain.get("temperature_object", temp_air))
         air_q = float(grain.get("air_quality", 300.0))
-        fan_is_on = str(grain.get("fan_status", "OFF")).upper() == "ON"
+        fan_raw = grain.get("fan_status", "OFF")
+        fan_is_on = str(getattr(fan_raw, "value", fan_raw)).strip().upper() == "ON"
         temp_rate = self.cache.get_temp_rate_per_min(node_id)
 
         risk_level, ssl_days = self.predictor.predict(temp_air, rh_in, temp_obj, air_q, temp_rate)

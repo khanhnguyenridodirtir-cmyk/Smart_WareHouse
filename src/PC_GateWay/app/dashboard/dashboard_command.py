@@ -21,12 +21,14 @@ class DashboardCommand:
         transformer: DashboardTransform,
         ota_manager: Any = None,
         ai_controller: Any = None,
+        health_monitor: Any = None,
     ) -> None:
         self._command_manager = command_manager
         self._traffic = dataflow_traffic
         self._transformer = transformer
         self._ota_manager = ota_manager
         self._ai_controller = ai_controller
+        self._health_monitor = health_monitor
 
     def control_fan(
         self, node_id: str, enabled: bool, duration_s: int = 120
@@ -189,4 +191,80 @@ class DashboardCommand:
             "ok": True,
             "message": f"Đang nạp firmware {safe_name} xuống {target_node_id}...",
             "log": log_entry,
+        }
+
+    def register_node(self, node_id: str) -> dict[str, Any]:
+        """Đăng ký thêm node kho vào HealthMonitor.expected_nodes và hiển thị trên Dashboard."""
+        cleaned = str(node_id or "").strip()
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{2,32}", cleaned):
+            return {
+                "ok": False,
+                "message": "Mã node không hợp lệ (dùng 2–32 ký tự chữ, số, '-' hoặc '_', ví dụ: grain-02).",
+            }
+        if cleaned.startswith("outdoor"):
+            return {
+                "ok": False,
+                "message": "Trạm ngoài trời dùng chung outdoor-01, chỉ đăng ký node kho (ví dụ: grain-02).",
+            }
+
+        added_to_health = True
+        if self._health_monitor is not None:
+            added_to_health = self._health_monitor.register_node(cleaned)
+
+        zone = self._transformer.register_known_node(cleaned)
+        if not added_to_health:
+            return {
+                "ok": True,
+                "already_exists": True,
+                "zone": zone,
+                "message": f"Node {cleaned} đã có sẵn trong danh sách giám sát.",
+            }
+
+        log_entry = self._transformer.append_command_log(
+            node_id=cleaned,
+            action="node.register",
+            detail=f"Đăng ký giám sát kho {cleaned} vào expected_nodes",
+            source="Local Web",
+            status="APPLIED",
+        )
+        return {
+            "ok": True,
+            "already_exists": False,
+            "zone": zone,
+            "log": log_entry,
+            "message": f"Đã đăng ký kho {cleaned} vào hệ thống giám sát.",
+        }
+
+    def remove_node(self, node_id: str) -> dict[str, Any]:
+        """Xóa một kho đã đăng ký khỏi HealthMonitor.expected_nodes và Dashboard."""
+        cleaned = str(node_id or "").strip()
+        if not cleaned or cleaned.startswith("outdoor"):
+            return {
+                "ok": False,
+                "message": "Không thể xóa trạm ngoài trời hoặc mã kho không hợp lệ.",
+            }
+
+        removed_health = False
+        if self._health_monitor is not None:
+            removed_health = self._health_monitor.unregister_node(cleaned)
+
+        removed_zone = self._transformer.remove_zone(cleaned)
+        if not removed_health and not removed_zone:
+            return {
+                "ok": False,
+                "message": f"Không tìm thấy kho {cleaned} trong hệ thống.",
+            }
+
+        log_entry = self._transformer.append_command_log(
+            node_id=cleaned,
+            action="node.unregister",
+            detail=f"Xóa kho {cleaned} khỏi expected_nodes và Dashboard",
+            source="Local Web",
+            status="APPLIED",
+        )
+        return {
+            "ok": True,
+            "node_id": cleaned,
+            "log": log_entry,
+            "message": f"Đã xóa kho {cleaned}.",
         }

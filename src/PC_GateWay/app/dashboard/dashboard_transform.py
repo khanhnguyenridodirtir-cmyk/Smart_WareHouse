@@ -40,7 +40,7 @@ class DashboardTransform:
         if isinstance(obj, dict):
             return obj
         if hasattr(obj, "model_dump"):
-            return obj.model_dump()
+            return obj.model_dump(mode="json")
         if hasattr(obj, "dict"):
             return obj.dict()
         return vars(obj)
@@ -78,11 +78,23 @@ class DashboardTransform:
             self._history[node_id] = deque(maxlen=self._max_history_points)
         return self._zones[node_id]
 
-    def register_known_node(self, node_id: str) -> None:
+    def register_known_node(self, node_id: str) -> Optional[dict[str, Any]]:
         if not node_id or node_id.startswith("outdoor"):
-            return
+            return None
         with self._lock:
-            self._ensure_zone_locked(node_id)
+            zone = self._ensure_zone_locked(node_id)
+            return self._clone_zone(zone)
+
+    def remove_zone(self, node_id: str) -> bool:
+        if not node_id or node_id.startswith("outdoor"):
+            return False
+        with self._lock:
+            existed = node_id in self._zones
+            self._zones.pop(node_id, None)
+            if node_id in self._zone_order:
+                self._zone_order.remove(node_id)
+            self._history.pop(node_id, None)
+            return existed
 
     def update_telemetry(self, node_id: str, raw_data: dict[str, Any]) -> dict[str, Any]:
         now_label = datetime.now().strftime("%H:%M:%S")
@@ -129,7 +141,8 @@ class DashboardTransform:
             if isinstance(fan_raw, bool):
                 zone["fan_status"] = fan_raw
             else:
-                zone["fan_status"] = str(fan_raw).strip().upper() in {"ON", "TRUE", "1"}
+                fan_val = getattr(fan_raw, "value", fan_raw)
+                zone["fan_status"] = str(fan_val).strip().upper() in {"ON", "TRUE", "1"}
 
             self._history[node_id].append(
                 {
