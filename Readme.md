@@ -1,83 +1,77 @@
 # Smart Warehouse — Nhà kho lương thực thông minh
 
-Hệ thống giám sát điều kiện bảo quản lương thực theo kiến trúc IoT nhiều tầng. Các node cảm biến trong và ngoài kho gửi số liệu không dây về một ESP32 tập trung bằng ESP-NOW. ESP32 chuyển tiếp dữ liệu sang PC Gateway qua cáp USB/Serial. PC Gateway thực hiện xử lý tại biên (Edge AI), lưu đệm khi mất mạng và đồng bộ dữ liệu/sự kiện lên Core IoT Server.
+Hệ thống giám sát và bảo quản lương thực thông minh theo kiến trúc IoT nhiều tầng. Các node cảm biến trong và ngoài kho giao tiếp không dây bằng **ESP-NOW** về **ESP32 Gateway**, chuyển tiếp qua **USB/Serial** lên **PC Gateway**. Tại đây, hệ thống thực hiện xử lý dữ liệu, suy luận **Edge AI**, lưu trữ SQLite, phục vụ **Local Web Dashboard**, đồng thời đồng bộ hai chiều và nạp **OTA** từ xa qua **CoreIoT Cloud** (Gateway MQTT API).
 
-> Phạm vi demo: do giới hạn ngân sách, phần chấp hành như quạt không dùng node riêng. Logic điều khiển quạt được gộp vào node cảm biến nhiệt độ không khí và nhiệt độ lương thực trong kho. Kiến trúc vẫn giữ giao diện lệnh điều khiển để có thể tách thành actuator node ở bản triển khai sau.
+> Phạm vi demo: phần chấp hành (quạt thông gió) được tích hợp trực tiếp trên `grain_node`, vẫn giữ giao thức lệnh tách biệt (`target_node_id`, `action`) để dễ dàng tách thành actuator node độc lập ở phiên bản triển khai thực tế.
 
-## Mục tiêu
+---
 
-- Theo dõi môi trường trong kho và nhiệt độ khối lương thực để nhận biết nguy cơ bảo quản.
-- Theo dõi nhiệt độ/độ ẩm môi trường bên ngoài, làm đầu vào đánh giá và điều khiển thông gió.
-- Ra quyết định nhanh tại chỗ bằng Edge AI, không phụ thuộc hoàn toàn vào Internet.
-- Gửi telemetry, cảnh báo và trạng thái hệ thống đến Core IoT để giám sát tập trung.
+## Mục tiêu & Tính năng chính
+
+- **Giám sát đa điểm trong kho (`grain_node`):** Đo nhiệt độ & độ ẩm không khí (DHT20 - I2C), nhiệt độ khối lương thực (DS18B20 - 1-Wire), chất lượng không khí (MQ-135 - ADC) và điều khiển quạt thông gió.
+- **Giám sát môi trường ngoài trời (`outdoor_node`):** Đo nhiệt độ & độ ẩm ngoài trời qua giao tiếp **Modbus RS485** làm tham chiếu kiểm soát thông gió.
+- **Truyền thông không dây & cầu nối (`EspNow_node`):** Truyền gói nhị phân `<= 250 bytes` qua **ESP-NOW** hai chiều, cầu nối JSON Lines qua USB/Serial (`115200 baud`).
+- **Edge AI & Trọng tài điều khiển (`PC_GateWay`):** Dự đoán nguy cơ nấm mốc (`SAFE`/`WARNING`/`DANGER`), số ngày bảo quản an toàn (`SSL`), tính độ ẩm cân bằng (`EMC`) và độ ẩm tuyệt đối (`AH_in` vs `AH_out`) bằng Random Forest (`scikit-learn`); tự động bật/tắt quạt khi điều kiện ngoài trời khô hơn, kèm trọng tài `AUTO`/`MANUAL` (`DataflowTraffic`) với các mức giữ quyền thủ công `2m / 5m / 25m / 60m`.
+- **Đồng bộ hai chiều Local Web & CoreIoT:** Local Web Dashboard (`http://127.0.0.1:8000`) và CoreIoT Cloud (`v1/gateway/*`) đồng bộ tức thời dữ liệu cảm biến, cảnh báo AI, trạng thái quạt, chế độ `AUTO`/`MANUAL` và tiến độ nạp firmware OTA (`ota_progress`, `ota_state`, `ota_chunk`).
+- **Cảnh báo thông minh (CoreIoT RuleChain):** Tự động tạo/xóa Alarm và gửi Notification khi quá nhiệt, độ ẩm cao, nguy cơ nấm mốc cao hoặc node mất kết nối.
+
+---
 
 ## Kiến trúc tổng thể
 
 ```mermaid
 flowchart LR
-    IN[Node trong kho\nNhiệt độ không khí\nNhiệt độ lương thực\nQuạt demo]
-    OUT[Node ngoài kho\nNhiệt độ / độ ẩm môi trường]
-    HUB[ESP32 ESP-NOW Gateway\nThu thập • đóng gói • chuyển tiếp]
-    PC[PC Gateway\nXác thực • chuẩn hóa\nEdge AI • lưu đệm]
-    CORE[Core IoT Server\nMQTT/API • CSDL • Dashboard]
+    IN["Node trong kho (grain_node)<br/>DHT20 • DS18B20 • MQ-135 • Quạt"]
+    OUT["Node ngoài kho (outdoor_node)<br/>Cảm biến Modbus RS485"]
+    HUB["ESP32 Gateway (EspNow_node)<br/>ESP-NOW ↔ USB Serial"]
+    PC["PC Gateway (src/PC_GateWay)<br/>Pipeline • SQLite • Edge AI • Local Web • OTA"]
+    CORE["CoreIoT Cloud<br/>Gateway MQTT API • Dashboard • RuleChain"]
 
     IN -->|ESP-NOW| HUB
     OUT -->|ESP-NOW| HUB
     HUB -->|USB Serial, JSON Lines| PC
-    PC -->|MQTT hoặc HTTPS| CORE
-    CORE -->|Lệnh/cấu hình| PC
+    PC -->|v1/gateway/connect & telemetry| CORE
+    CORE -->|v1/gateway/rpc| PC
     PC -->|USB Serial| HUB
     HUB -->|ESP-NOW| IN
 ```
 
 | Thành phần | Vai trò | Kết nối chính |
 | --- | --- | --- |
-| Node trong kho (`grain_node`) | Đo nhiệt độ không khí, nhiệt độ lương thực; trong demo nhận lệnh điều khiển quạt | ESP-NOW |
-| Node ngoài kho (`outdoor_node`) | Đo điều kiện môi trường bên ngoài kho | ESP-NOW |
-| ESP32 Gateway (`EspNow_node`) | Nhận/gửi gói ESP-NOW, định tuyến và chuyển tiếp dữ liệu với PC | ESP-NOW, USB Serial |
-| PC Gateway (`src/PC_GateWay`) | Xử lý dữ liệu, suy luận Edge AI, lưu cục bộ, đồng bộ Core IoT | Serial, MQTT/HTTPS |
-| Core IoT Server | Lưu trữ tập trung, dashboard, cảnh báo và quản trị | MQTT/HTTPS |
+| Node trong kho (`grain_node`) | Đo không khí, nhiệt độ hạt, khí MQ-135; điều khiển relay quạt; nhận OTA | ESP-NOW |
+| Node ngoài kho (`outdoor_node`) | Đọc cảm biến nhiệt độ/độ ẩm ngoài trời qua Modbus RS485 | RS485, ESP-NOW |
+| ESP32 Gateway (`EspNow_node`) | Thu/phát gói ESP-NOW, quản lý trạng thái online/offline, cầu nối Serial | ESP-NOW, USB Serial |
+| PC Gateway (`src/PC_GateWay`) | Validate, SQLite, Edge AI, Local Web Dashboard, OTA Manager, CoreIoT CUC | Serial, HTTP/WS, MQTT |
+| CoreIoT Cloud (`src/CoreIoT`) | Dashboard đa kho, RuleChain cảnh báo, Notification, RPC điều khiển & OTA | MQTT Gateway API |
 
-## Luồng dữ liệu và điều khiển
+---
 
-1. Mỗi node đo cảm biến theo chu kỳ cấu hình, gắn `node_id`, thời điểm đo và số thứ tự bản tin.
-2. Node gửi telemetry đến ESP32 Gateway bằng ESP-NOW.
-3. ESP32 Gateway kiểm tra nguồn gửi, bổ sung thông tin gateway nếu cần và phát một dòng JSON qua Serial cho PC Gateway.
-4. PC Gateway kiểm tra/chuẩn hóa dữ liệu, ghi hàng đợi cục bộ, chạy luật hoặc mô hình Edge AI để tạo đánh giá rủi ro/cảnh báo.
-5. Khi có mạng, PC Gateway gửi telemetry và kết quả phân tích lên Core IoT; khi mất mạng, dữ liệu vẫn nằm trong hàng đợi để gửi bù.
-6. Lệnh từ Core IoT hoặc quyết định Edge AI đi theo chiều ngược lại: PC Gateway → Serial → ESP32 Gateway → ESP-NOW → node trong kho. Trong demo, node trong kho thực thi lệnh quạt.
+## Hợp đồng truyền thông (Serial JSON Lines)
 
-## Hợp đồng truyền thông đề xuất
+Giao tiếp giữa **ESP32 Gateway** và **PC Gateway** sử dụng **JSON Lines** (mỗi bản tin một dòng UTF-8 kết thúc bằng `\n`, `115200 baud`).
 
-### ESP-NOW giữa node và ESP32 Gateway
+### Telemetry từ Node
 
-Khung nhị phân cần có phiên bản giao thức, loại gói, `node_id`, `sequence`, dữ liệu cảm biến và checksum/CRC. Giới hạn payload ngắn; không truyền cấu trúc phụ thuộc padding của compiler. ESP32 Gateway cần phản hồi ACK cho các bản tin lệnh và có cơ chế retry giới hạn.
-
-### Serial giữa ESP32 Gateway và PC Gateway
-
-Sử dụng **JSON Lines**: mỗi gói là một đối tượng JSON UTF-8, kết thúc bằng `\n`; tốc độ mặc định 115200 baud. Đây cũng là cách lớp `SerialPC` của PC Gateway đang đọc/ghi.
-
-Ví dụ telemetry:
-GrainNode
+`grain_node`:
 ```json
 {
   "type": "telemetry",
   "version": 1,
   "gateway_id": "gw-01",
   "node_id": "grain-01",
-  "sequence": 2,
-  "timestamp": "2026-12-02T15:10:02Z",
+  "sequence": 4,
+  "timestamp": "2026-12-03T00:02:41Z",
   "data": {
-    "temperature": 32.4,
-    "humidity": 74.5,
-    "temperature_object": 34.1,
-    "air_quality": 45.0,
+    "temperature": 29.67,
+    "humidity": 42.18,
+    "temperature_object": 30.1,
+    "air_quality": 403.0,
     "fan_status": "OFF"
   }
 }
 ```
-OutsideNode : 
 
+`outdoor_node`:
 ```json
 {
   "type": "telemetry",
@@ -85,7 +79,7 @@ OutsideNode :
   "gateway_id": "gw-01",
   "node_id": "outdoor-01",
   "sequence": 1,
-  "timestamp": "2026-12-02T15:10:00Z",
+  "timestamp": "2026-12-03T00:02:40Z",
   "data": {
     "temperature_out": 31.5,
     "humidity_out": 68.0
@@ -93,12 +87,13 @@ OutsideNode :
 }
 ```
 
-Ví dụ lệnh điều khiển từ PC Gateway:
+### Lệnh điều khiển quạt & ACK
+
 ```json
 {
   "type": "command",
   "version": 1,
-  "command_id": "cmd-20261202-a1b2c3",
+  "command_id": "cmd-20261208-a1b2c3",
   "target_node_id": "grain-01",
   "action": "fan.set",
   "parameters": {
@@ -107,92 +102,101 @@ Ví dụ lệnh điều khiển từ PC Gateway:
   }
 }
 ```
-Giao tiếp ACK 
+
 ```json
 {
   "type": "command_ack",
   "version": 1,
-  "command_id": "cmd-20261202-a1b2c3",
+  "command_id": "cmd-20261208-a1b2c3",
   "target_node_id": "grain-01",
   "status": "acknowledged",
-  "timestamp": "2026-12-02T15:10:05Z",
+  "timestamp": "2026-12-08T15:10:05Z",
   "message": "Fan turned ON"
 }
 ```
-Lệnh từ espNow nhầm update code từ xa :
-B1 :  Gửi yêu cầu cập nhật code
-``` json
+
+### Nạp OTA qua Serial → ESP-NOW (`192 bytes/chunk`)
+
+1. Khởi tạo (`ota.begin`):
+```json
 {
   "type": "command",
   "version": 1,
-  "command_id": "cmd-20261202-ota01",
+  "command_id": "cmd-20261208-ota01",
   "target_node_id": "grain-01",
   "action": "ota.begin",
   "parameters": {
-    "firmware_version": "1.2.0",
-    "total_size": 452160,
-    "chunk_size": 128,
-    "total_chunks": 3533,
-    "md5": "d41d8cd98f00b204e9800998ecf8427e"
+    "size": 720656,
+    "chunks": 3754,
+    "md5": "3eec4f7d3b2af82f31278a4e7f1a9d60"
   }
 }
 ```
-Bước 2 :  Gửi từng đoạn cập nhật
+2. Gửi từng mảnh (`ota.chunk`, dữ liệu `d` mã hóa Base64):
 ```json
 {
-  "type": "ota_chunk",
+  "type": "command",
   "version": 1,
-  "command_id": "cmd-20261202-ota01",
+  "command_id": "cmd-20261208-ota02",
   "target_node_id": "grain-01",
-  "index": 0,
-  "data": "6QMCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA..."
+  "action": "ota.chunk",
+  "parameters": {
+    "i": 0,
+    "d": "6QUCP7R4N0DuAAAACQAAAAD//wAAAAAB..."
+  }
 }
 ```
-Bước 3 : Gửi các gói xác nhận
-```json
-{
-  "type": "command_ack",
-  "version": 1,
-  "command_id": "cmd-20261202-ota01",
-  "target_node_id": "grain-01",
-  "status": "acknowledged",
-  "timestamp": "2026-12-02T15:20:01Z",
-  "message": "chunk_0_ok"
-}
-```
-Các bản tin nên có `type`, `version`, `sequence`/`command_id`, `node_id` và thời gian. Gateway phải bỏ qua gói sai định dạng, quá kích thước hoặc trùng sequence; không để log debug lẫn vào luồng JSON Serial.
+3. Kết thúc & kiểm tra MD5 (`ota.end`): gửi `action: "ota.end"` với `parameters: {"md5": "..."}` sau khi toàn bộ chunk nhận được ACK.
+
+---
 
 ## Cấu trúc mã nguồn
 
 ```text
 .
 ├── src/
-│   ├── grain_node/        # Node cảm biến trong kho
-│   ├── outdoor_node/      # Node cảm biến ngoài kho
-│   ├── EspNow_node/       # ESP32 ESP-NOW Gateway
-│   ├── PC_GateWay/        # Ứng dụng PC Gateway
-│   └── shared/            # Mã dùng chung cho firmware (dự kiến)
-├── include/               # Cấu hình và khai báo giao thức firmware
-├── boards/                # Định nghĩa board PlatformIO
-└── platformio.ini         # Môi trường build firmware
+│   ├── grain_node/        # Firmware node kho (DHT20, DS18B20, MQ-135, Relay, OTA)
+│   ├── outdoor_node/      # Firmware node ngoài trời (Modbus RS485)
+│   ├── EspNow_node/       # Firmware ESP32 Gateway (ESP-NOW <-> Serial)
+│   ├── PC_GateWay/        # Ứng dụng Edge Gateway (Python, AI, Local Web, CoreIoT, OTA)
+│   ├── CoreIoT/           # Exports Dashboard, Device Profiles, RuleChain & hướng dẫn CoreIoT
+│   └── shared/            # Mã dùng chung cho firmware
+├── include/               # Cấu hình chân (Board_Pins.h) và khung gói ESP-NOW (protocol.h)
+├── boards/                # Định nghĩa board YoloUNO (ESP32-S3) cho PlatformIO
+└── platformio.ini         # Cấu hình build 3 môi trường: grain_node, outdoor_node, gateway
 ```
 
-## Trạng thái hiện tại
+---
 
-| Hạng mục | Trạng thái |
-| --- | --- |
-| Khung build PlatformIO cho `grain_node`, `outdoor_node`, `gateway` | Đã tạo |
-| Firmware cảm biến và ESP-NOW | Chưa triển khai trong mã nguồn hiện tại |
-| Serial JSON trên PC Gateway | Đã có lớp `app/communication/Serial_client.py` |
-| Pipeline, mô hình AI, lưu trữ và cloud client | Đã có cấu trúc thư mục, chưa triển khai |
+## Trạng thái triển khai
 
-Tài liệu chi tiết cho PC Gateway: [src/PC_GateWay/README.md](src/PC_GateWay/README.md).
+| Hạng mục | Trạng thái | Tài liệu chi tiết |
+| --- | --- | --- |
+| Firmware `grain_node`, `outdoor_node`, `EspNow_node` | Đã triển khai | [platformio.ini](platformio.ini), [include/protocol.h](include/protocol.h) |
+| PC Gateway (Pipeline, SQLite, Edge AI, Local Web, OTA) | Đã triển khai | [src/PC_GateWay/README.md](src/PC_GateWay/README.md) |
+| CoreIoT Cloud (Gateway MQTT API, Dashboard, RuleChain, RPC 2 chiều) | Đã triển khai | [src/CoreIoT/Readme.md](src/CoreIoT/Readme.md) |
 
-## Hướng phát triển ưu tiên
+---
 
-1. Chốt schema phiên bản 1 cho ESP-NOW và JSON Serial; thêm kiểm thử parser bằng dữ liệu lỗi.
-2. Hoàn thiện ESP32 Gateway: registry node, nhận/gửi ESP-NOW, bridge Serial và ACK/retry.
-3. Hoàn thiện pipeline PC Gateway: validate → lưu hàng đợi → Edge AI/rule engine → publish/retry.
-4. Tích hợp Core IoT qua MQTT có TLS/xác thực; bổ sung giám sát tình trạng gateway/node.
-5. Tách actuator thành node riêng khi phần cứng và ngân sách cho phép.
+## Hướng dẫn build & chạy nhanh
 
+### 1. Build & nạp firmware (PlatformIO)
+
+```powershell
+pio run -e grain_node -t upload
+pio run -e outdoor_node -t upload
+pio run -e gateway -t upload
+```
+
+### 2. Cấu hình & chạy PC Gateway
+
+1. Tạo file `src/PC_GateWay/.env` với `COREIOT_ACCESS_TOKEN` và `SERIAL_PORT` phù hợp (xem hướng dẫn chi tiết trong [src/PC_GateWay/README.md](src/PC_GateWay/README.md)).
+2. Khởi chạy Gateway:
+
+```powershell
+cd src\PC_GateWay
+pip install -r requirements.txt
+python -m app.main
+```
+
+3. Mở Local Web Dashboard tại `http://127.0.0.1:8000` hoặc theo dõi trực tiếp trên CoreIoT Dashboard.
