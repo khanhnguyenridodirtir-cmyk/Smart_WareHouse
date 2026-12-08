@@ -1,4 +1,7 @@
+import base64
 import logging
+from pathlib import Path
+import re
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -18,23 +21,28 @@ class CommandRPC:
         transformer: DataTransform,
         command_manager: Any,
         dataflow_traffic: DataflowTraffic,
+        ota_manager: Any = None,
         on_mode_changed: Optional[Callable[[str, str, float], None]] = None,
         on_device_ensure: Optional[Callable[[str], None]] = None,
         get_control_mode: Optional[Callable[[str], str]] = None,
+        on_rpc_executed: Optional[Callable[[str, str, dict[str, Any]], None]] = None,
     ) -> None:
         self._cloud = cloud_client
         self._transformer = transformer
         self._command_manager = command_manager
         self._traffic = dataflow_traffic
+        self._ota_manager = ota_manager
         self._on_mode_changed = on_mode_changed
         self._on_device_ensure = on_device_ensure
         self._get_control_mode = get_control_mode
+        self._on_rpc_executed = on_rpc_executed
 
         self._lock = threading.Lock()
         self._pending_rpcs: dict[str, dict[str, Any]] = {}
         self._handlers: dict[str, Callable[[dict[str, Any]], None]] = {
             "fan.set": self._execute_fan_set,
             "mode.set": self._execute_mode_set,
+            "ota.start": self._execute_ota_start,
         }
 
     @staticmethod
@@ -93,7 +101,10 @@ class CommandRPC:
         duration_s = int(params.get("duration_s", 0))
 
         # 1. Đăng ký giữ quyền thủ công với trọng tài DataflowTraffic
+        hold_s = duration_s if duration_s > 0 else 120
         self._traffic.request_manual_override(node_id, duration_s=duration_s)
+        if self._on_mode_changed:
+            self._on_mode_changed(node_id, "MANUAL", time.time() + hold_s)
 
         # 2. Gửi lệnh bật/tắt quạt xuống đúng node qua Serial/ESP-NOW
         cmd = self._command_manager.send_command(
@@ -127,6 +138,9 @@ class CommandRPC:
         if self._get_control_mode:
             extra_values["control_mode"] = self._get_control_mode(node_id)
         self._publish_rpc_ack(parsed, success=True, extra_values=extra_values)
+
+        if self._on_rpc_executed:
+            self._on_rpc_executed(node_id, "fan.set", params)
 
         logger.info(
             "[CommandRPC] Đã gửi lệnh fan.set xuống %s (command_id=%s, request_id=%s, params=%s)",
@@ -163,11 +177,67 @@ class CommandRPC:
             extra_values={"control_mode": new_mode},
         )
 
+        if self._on_rpc_executed:
+            self._on_rpc_executed(node_id, "mode.set", params)
+
         logger.info(
             "[CommandRPC] Đã xử lý mode.set cho %s -> %s (duration_s=%s, request_id=%s)",
             node_id,
             new_mode,
             duration_s,
+            request_id,
+        )
+
+    def _execute_ota_start(self, parsed: dict[str, Any]) -> None:
+        params = parsed["params"]
+        node_id = str(params.get("target_node_id") or parsed["node_id"]).strip()
+        request_id = parsed["request_id"]
+
+        if self._ota_manager is None:
+            self._publish_rpc_ack(parsed, success=False, error="OTAManager not configured")
+            return
+
+        if getattr(self._ota_manager, "is_busy", False):
+            self._publish_rpc_ack(parsed, success=False, error="OTA is already in progress")
+            return
+
+        firmware_source = str(params.get("firmware_source") or "").strip()
+        firmware_b64 = str(params.get("firmware_b64") or "").strip()
+
+        if firmware_b64:
+            try:
+                raw_b64 = firmware_b64.split(",", 1)[-1]
+                file_bytes = base64.b64decode(raw_b64)
+                safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(params.get("filename", "coreiot_ota.bin")).name)
+                if not safe_name.lower().endswith(".bin"):
+                    safe_name += ".bin"
+                download_dir: Path = self._ota_manager.download_dir
+                download_dir.mkdir(parents=True, exist_ok=True)
+                saved_path = download_dir / safe_name
+                saved_path.write_bytes(file_bytes)
+                firmware_source = str(saved_path)
+            except Exception as exc:
+                logger.error("[CommandRPC] Lỗi giải mã firmware base64 cho %s: %s", node_id, exc)
+                self._publish_rpc_ack(parsed, success=False, error="Invalid base64 firmware")
+                return
+
+        if not firmware_source:
+            self._publish_rpc_ack(parsed, success=False, error="Missing firmware path or URL")
+            return
+
+        started = bool(self._ota_manager.start_ota(node_id, firmware_source))
+        if not started:
+            self._publish_rpc_ack(parsed, success=False, error="Failed to start OTA")
+            return
+
+        self._publish_rpc_ack(parsed, success=True)
+        if self._on_rpc_executed:
+            self._on_rpc_executed(node_id, "ota.start", {"firmware_source": firmware_source})
+
+        logger.info(
+            "[CommandRPC] Đã kích hoạt OTA cho %s từ CoreIoT (source=%s, request_id=%s)",
+            node_id,
+            firmware_source,
             request_id,
         )
 
