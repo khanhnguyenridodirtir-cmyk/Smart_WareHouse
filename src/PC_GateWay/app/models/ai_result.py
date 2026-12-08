@@ -18,3 +18,9 @@ class AIResult:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def to_alert_params(self) -> dict[str, Any]:
+        return {
+            "level": self.mold_risk_label,
+            "risk_level": self.mold_risk_level,
+        }

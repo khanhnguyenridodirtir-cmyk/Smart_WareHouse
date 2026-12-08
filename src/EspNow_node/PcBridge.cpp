@@ -112,8 +112,13 @@ void PcBridge::handleJsonLine(const String &line) {
   if (std::strcmp(action, "time.sync") == 0) {
     time_t epoch = params["epoch"] | 0;
     if (clock_.syncEpoch(epoch)) {
-      emitAck(cmdId, "gateway", "acknowledged", "time_synced");
+      emitAck(cmdId, target, "acknowledged", "time_synced");
     }
+    return;
+  }
+
+  if (std::strcmp(action, "alert.set") == 0) {
+    handleAlertSet(cmdId, target, params);
     return;
   }
 
@@ -184,4 +189,25 @@ void PcBridge::reportSendError(const char *cmdId, const char *target, EspNowHub:
   } else if (result == EspNowHub::SendResult::SendFailed) {
     emitAck(cmdId, target, "failed", "esp_now_send_failed");
   }
+}
+
+void PcBridge::handleAlertSet(const char *cmdId, const char *target, JsonVariantConst params) {
+  const char *levelStr = params["level"] | "";
+
+  if (strcasecmp(levelStr, "off") == 0) {
+    alert_.setLevel(AlertIndicator::Level::Off);
+  } else if (strcasecmp(levelStr, "safe") == 0) {
+    alert_.setLevel(AlertIndicator::Level::Safe);
+  } else if (strcasecmp(levelStr, "warning") == 0) {
+    alert_.setLevel(AlertIndicator::Level::Warning);
+  } else if (strcasecmp(levelStr, "danger") == 0) {
+    alert_.setLevel(AlertIndicator::Level::Danger);
+  } else {
+    emitAck(cmdId, target, "failed", "invalid_alert_level");
+    return;
+  }
+
+  char msg[24];
+  std::snprintf(msg, sizeof(msg), "alert_%s", levelStr);
+  emitAck(cmdId, target, "acknowledged", msg);
 }

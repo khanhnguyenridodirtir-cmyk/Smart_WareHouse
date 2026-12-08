@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "AlertIndicator.h"
 #include "EspNowHub.h"
 #include "PcBridge.h"
 #include "SystemClock.h"
@@ -10,11 +11,13 @@ inline void terminateStr(char (&buf)[N]) {
 }
 }  // namespace
 
-SystemClock sysClock;
-EspNowHub   espNow;
-PcBridge    pcBridge(espNow, sysClock);
+SystemClock    sysClock;
+EspNowHub      espNow;
+AlertIndicator alert;
+PcBridge       pcBridge(espNow, sysClock, alert);
 
 void setup() {
+  alert.begin();
   pcBridge.begin();
   delay(500);
   if (!espNow.begin()) {
@@ -43,4 +46,5 @@ void loop() {
   }
 
   pcBridge.poll();
+  alert.update();
 }

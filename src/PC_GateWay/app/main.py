@@ -61,6 +61,29 @@ def start_cli_trigger(ota_manager: OTAManager, ai_controller: AIController) -> N
     thread = threading.Thread(target=_listen, daemon=True)
     thread.start()
 
+def bind_ai_alert_listener(dispatcher: Dispatcher, command_manager: CommandManager) -> None:
+    last_risk_level: int | None = None
+
+    def _on_ai_evaluated(event: dict) -> None:
+        nonlocal last_risk_level
+        result = event.get("result")
+        if result is None:
+            return
+
+        if result.mold_risk_level != last_risk_level:
+            last_risk_level = result.mold_risk_level
+            logger.info(
+                "[ALERT] Risk changed -> %s (%d). Sending alert.set to gateway.",
+                result.mold_risk_label,
+                result.mold_risk_level,
+            )
+            command_manager.send_command(
+                target_node_id="gateway",
+                action="alert.set",
+                parameters=result.to_alert_params(),
+            )
+
+    dispatcher.register("ai_evaluated", _on_ai_evaluated)
 
 def setup():
     db = Database()
@@ -140,6 +163,9 @@ def setup():
             event["result"].reason,
         ),
     )
+
+    # Tự động cập nhật đèn giao thông và còi trên Gateway theo kết quả AI
+    bind_ai_alert_listener(dispatcher, command_manager)
 
     hooks.register(
         "telemetry_received",

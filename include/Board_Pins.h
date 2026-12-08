@@ -13,7 +13,7 @@
 // ==========================================
 
 // Cảm biến nhiệt độ lương thực DS18B20 (1-Wire)
-#define PIN_DS18B20   47  // Chân D13 trên YoloUNO
+#define PIN_DS18B20   4   // Chân A3 trên YoloUNO
 
 // Cảm biến chất lượng không khí MQ-135 (ADC qua cầu phân áp)
 #define PIN_MQ135     1   // Chân A0 trên YoloUNO
@@ -42,11 +42,11 @@
 // ==========================================
 
 // Module đèn giao thông hiển thị 3 chế độ: An toàn (Xanh), Cảnh báo (Vàng), Nguy hiểm (Đỏ)
-#define PIN_LED_A  16   // Chân RX2 trên ESP32 DevKit V1
-#define PIN_LED_B  17   // Chân TX2 trên ESP32 DevKit V1
+#define PIN_LED_A  15   // Chân D15 trên ESP32 DevKit V1
+#define PIN_LED_B  4    // Chân D4 trên ESP32 DevKit V1
 
 // Còi cảnh báo Buzzer
-#define PIN_BUZZER 21   // Chân D21 trên ESP32 DevKit V1
+#define PIN_BUZZER 5    // Chân D5 trên ESP32 DevKit V1
 
 #endif
 
