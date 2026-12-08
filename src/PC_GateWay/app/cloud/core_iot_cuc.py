@@ -103,6 +103,35 @@ class CoreIoT_CUC:
         with self._lock:
             return self._control_modes.get(node_id, "AUTO")
 
+    def sync_local_control(
+        self,
+        node_id: str,
+        control_mode: str,
+        duration_s: int = 0,
+        fan_status: bool | None = None,
+    ) -> None:
+        """Đồng bộ ngay thao tác từ Local Dashboard (bật/tắt quạt, trả về AUTO) lên CoreIoT."""
+        if not node_id or not node_id.startswith("grain"):
+            return
+
+        mode = str(control_mode).strip().upper()
+        if mode == "MANUAL":
+            hold_s = duration_s if duration_s > 0 else 120
+            manual_until = time.time() + hold_s
+        else:
+            mode = "AUTO"
+            manual_until = 0.0
+
+        self._set_node_mode(node_id, mode, manual_until)
+        self.ensure_device_connected(node_id)
+
+        values: dict[str, Any] = {"control_mode": mode}
+        if fan_status is not None:
+            values["fan_status"] = bool(fan_status)
+
+        mapped = self.transformer.wrap_gateway_telemetry(node_id, values)
+        self.cloud.publish(TELEMETRY_TOPIC, mapped)
+
     def attach_dispatcher(self, dispatcher: Any) -> None:
         """Đăng ký lắng nghe các sự kiện nội bộ trên Dispatcher."""
         dispatcher.register("telemetry_received", self.on_telemetry_received)

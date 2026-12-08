@@ -32,6 +32,7 @@ class Dashboard_CUC:
             ota_manager=ota_manager,
             ai_controller=ai_controller,
             health_monitor=health_monitor,
+            cloud_cuc=cloud_cuc,
         )
         self.server = DashboardServer(
             transformer=self.transformer,

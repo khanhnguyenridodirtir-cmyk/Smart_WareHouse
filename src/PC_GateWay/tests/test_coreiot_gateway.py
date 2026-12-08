@@ -167,6 +167,78 @@ class TestCoreIoTGateway(unittest.TestCase):
             any(p["grain-02"][0]["values"].get("control_mode") == "AUTO" for p in published_auto)
         )
 
+    def test_local_dashboard_syncs_to_coreiot(self):
+        import importlib.util
+        import types
+
+        if "app.dashboard" not in sys.modules:
+            pkg = types.ModuleType("app.dashboard")
+            pkg.__path__ = [str(Path(__file__).resolve().parents[1] / "app" / "dashboard")]
+            sys.modules["app.dashboard"] = pkg
+
+        dash_dir = Path(__file__).resolve().parents[1] / "app" / "dashboard"
+        spec_tf = importlib.util.spec_from_file_location(
+            "app.dashboard.dashboard_transform", dash_dir / "dashboard_transform.py"
+        )
+        mod_tf = importlib.util.module_from_spec(spec_tf)
+        sys.modules["app.dashboard.dashboard_transform"] = mod_tf
+        spec_tf.loader.exec_module(mod_tf)
+
+        spec_cmd = importlib.util.spec_from_file_location(
+            "app.dashboard.dashboard_command", dash_dir / "dashboard_command.py"
+        )
+        mod_cmd = importlib.util.module_from_spec(spec_cmd)
+        sys.modules["app.dashboard.dashboard_command"] = mod_cmd
+        spec_cmd.loader.exec_module(mod_cmd)
+
+        cmd_mgr = MagicMock()
+        cmd_mgr.send_command.return_value = {"command_id": "cmd-local-1"}
+        traffic = DataflowTraffic(default_manual_hold_s=120)
+
+        cuc = CoreIoT_CUC(
+            access_token="dummy-token",
+            command_manager=cmd_mgr,
+            dataflow_traffic=traffic,
+        )
+        cuc.cloud = MagicMock()
+        cuc.cloud.is_connected.return_value = True
+        cuc.cloud.publish.return_value = True
+
+        dash_cmd = mod_cmd.DashboardCommand(
+            command_manager=cmd_mgr,
+            dataflow_traffic=traffic,
+            transformer=mod_tf.DashboardTransform(),
+            cloud_cuc=cuc,
+        )
+
+        res = dash_cmd.control_fan("grain-01", enabled=True, duration_s=300)
+        self.assertTrue(res["ok"])
+        self.assertEqual(cuc.get_control_mode("grain-01"), "MANUAL")
+        published_manual = [
+            call.args[1]
+            for call in cuc.cloud.publish.call_args_list
+            if call.args[0] == TELEMETRY_TOPIC
+        ]
+        self.assertTrue(
+            any(
+                p["grain-01"][0]["values"] == {"control_mode": "MANUAL", "fan_status": True}
+                for p in published_manual
+            )
+        )
+
+        cuc.cloud.publish.reset_mock()
+        res_auto = dash_cmd.release_manual_override("grain-01")
+        self.assertTrue(res_auto["ok"])
+        self.assertEqual(cuc.get_control_mode("grain-01"), "AUTO")
+        published_auto = [
+            call.args[1]
+            for call in cuc.cloud.publish.call_args_list
+            if call.args[0] == TELEMETRY_TOPIC
+        ]
+        self.assertTrue(
+            any(p["grain-01"][0]["values"] == {"control_mode": "AUTO"} for p in published_auto)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

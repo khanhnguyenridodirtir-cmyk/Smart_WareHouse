@@ -22,6 +22,7 @@ class DashboardCommand:
         ota_manager: Any = None,
         ai_controller: Any = None,
         health_monitor: Any = None,
+        cloud_cuc: Any = None,
     ) -> None:
         self._command_manager = command_manager
         self._traffic = dataflow_traffic
@@ -29,6 +30,7 @@ class DashboardCommand:
         self._ota_manager = ota_manager
         self._ai_controller = ai_controller
         self._health_monitor = health_monitor
+        self._cloud_cuc = cloud_cuc
 
     def control_fan(
         self, node_id: str, enabled: bool, duration_s: int = 120
@@ -76,6 +78,13 @@ class DashboardCommand:
             cmd_id,
             node_id,
         )
+        if self._cloud_cuc is not None:
+            self._cloud_cuc.sync_local_control(
+                node_id=node_id,
+                control_mode="MANUAL",
+                duration_s=hold_s if hold_s > 0 else 120,
+                fan_status=bool(enabled),
+            )
         log_entry = self._transformer.append_command_log(
             node_id=node_id,
             action="fan.set",
@@ -93,6 +102,8 @@ class DashboardCommand:
     def release_manual_override(self, node_id: str) -> dict[str, Any]:
         """Hủy giữ quyền thủ công để trả quyền điều khiển quạt ngay về AI."""
         self._traffic.clear_manual_override(node_id)
+        if self._cloud_cuc is not None:
+            self._cloud_cuc.sync_local_control(node_id=node_id, control_mode="AUTO")
         log_entry = self._transformer.append_command_log(
             node_id=node_id,
             action="mode.auto",
