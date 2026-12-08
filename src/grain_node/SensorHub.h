@@ -14,8 +14,17 @@ private:
   DallasTemperature grainSensor_;
 
   static float estimateAirQualityPpm(uint16_t adcRaw) {
-    if (adcRaw < 200) adcRaw = 200;
-    return 400.0f + (static_cast<int>(adcRaw) - 500) * 1.0f;
+    constexpr int   CLEAN_ADC = 400;     // Mốc ADC không khí phòng bình thường
+    constexpr float BASE_PPM  = 420.0f;  // Mốc PPM chuẩn tương ứng
+    constexpr float SCALE     = 2.5f;    // Độ nhạy: mỗi đơn vị ADC tăng ~2.5 ppm
+
+    if (adcRaw <= CLEAN_ADC) {
+      float ppm = BASE_PPM - (CLEAN_ADC - static_cast<int>(adcRaw)) * 0.2f;
+      return (ppm < 380.0f) ? 380.0f : ppm;
+    }
+
+    float ppm = BASE_PPM + (static_cast<int>(adcRaw) - CLEAN_ADC) * SCALE;
+    return (ppm > 5000.0f) ? 5000.0f : ppm;
   }
 
 public:
