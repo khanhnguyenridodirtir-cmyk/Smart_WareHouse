@@ -1,18 +1,18 @@
 import logging
 import threading
+import time
 from typing import Any, Iterable
 from app.cloud.cloud_core_iot import CloudCoreIoT
 from app.cloud.command_rpc import CommandRPC
 from app.cloud.data_transform import DataTransform
+from app.config import GATEWAY_CONNECT_TOPIC, TELEMETRY_TOPIC
 from app.core.dataflow_traffic import DataflowTraffic
-from app.config import TELEMETRY_TOPIC
+
 logger = logging.getLogger(__name__)
 
 
 class CoreIoT_CUC:
-    """Bộ điều phối trung tâm tích hợp CoreIoT vào Dispatcher của PC Gateway."""
-
-  
+    """Bộ điều phối trung tâm tích hợp CoreIoT Gateway API vào Dispatcher của PC Gateway."""
 
     def __init__(
         self,
@@ -25,18 +25,26 @@ class CoreIoT_CUC:
     ) -> None:
         self._lock = threading.Lock()
         self._node_states: dict[str, str] = {node: "OFFLINE" for node in tracked_nodes}
+        self._declared_devices: set[str] = set()
+        self._control_modes: dict[str, str] = {}
+        self._manual_until: dict[str, float] = {}
+        self._traffic = dataflow_traffic
 
         self.transformer = DataTransform()
         self.cloud = CloudCoreIoT(
             access_token=access_token,
-            hostname=hostname,
-            port=port,
+            hostname=hostname or "app.coreiot.io",
+            port=port if port > 0 else 1883,
+            on_connect_callback=self.on_cloud_connected,
         )
         self.command_rpc = CommandRPC(
             cloud_client=self.cloud,
             transformer=self.transformer,
             command_manager=command_manager,
             dataflow_traffic=dataflow_traffic,
+            on_mode_changed=self._set_node_mode,
+            on_device_ensure=self.ensure_device_connected,
+            get_control_mode=self.get_control_mode,
         )
 
         self.cloud.set_message_callback(self.command_rpc.send_command_rpc)
@@ -59,6 +67,42 @@ class CoreIoT_CUC:
     def stop(self) -> None:
         self.cloud.disconnect()
 
+    def on_cloud_connected(self) -> None:
+        """Reset danh sách thiết bị con đã khai báo mỗi khi kết nối lại phiên MQTT mới."""
+        with self._lock:
+            self._declared_devices.clear()
+            known_nodes = list(self._node_states.keys())
+
+        for node_id in known_nodes:
+            self.ensure_device_connected(node_id)
+
+    def ensure_device_connected(self, node_id: str) -> None:
+        """Khai báo thiết bị con lần đầu lên v1/gateway/connect nếu chưa khai báo trong phiên."""
+        if not node_id or not self.cloud.is_connected():
+            return
+
+        with self._lock:
+            if node_id in self._declared_devices:
+                return
+
+        connect_payload = self.transformer.build_connect_payload(node_id)
+        if self.cloud.publish(GATEWAY_CONNECT_TOPIC, connect_payload):
+            with self._lock:
+                self._declared_devices.add(node_id)
+            logger.info("[CoreIoT_CUC] Đã khai báo thiết bị con: %s", connect_payload)
+
+    def _set_node_mode(self, node_id: str, mode: str, manual_until: float) -> None:
+        with self._lock:
+            self._control_modes[node_id] = mode
+            if mode == "MANUAL" and manual_until > 0:
+                self._manual_until[node_id] = manual_until
+            else:
+                self._manual_until.pop(node_id, None)
+
+    def get_control_mode(self, node_id: str) -> str:
+        with self._lock:
+            return self._control_modes.get(node_id, "AUTO")
+
     def attach_dispatcher(self, dispatcher: Any) -> None:
         """Đăng ký lắng nghe các sự kiện nội bộ trên Dispatcher."""
         dispatcher.register("telemetry_received", self.on_telemetry_received)
@@ -78,7 +122,16 @@ class CoreIoT_CUC:
         if not node_id or not payload:
             return
 
-        mapped = self.transformer.map_telemetry(node_id, payload)
+        self.ensure_device_connected(node_id)
+
+        extra_values: dict[str, Any] = {}
+        with self._lock:
+            self._node_states[node_id] = "ONLINE"
+            if node_id.startswith("grain"):
+                extra_values["node_status"] = "ONLINE"
+                extra_values["control_mode"] = self._control_modes.get(node_id, "AUTO")
+
+        mapped = self.transformer.map_telemetry(node_id, payload, extra_values=extra_values)
         if mapped:
             self.cloud.publish(TELEMETRY_TOPIC, mapped)
 
@@ -88,13 +141,17 @@ class CoreIoT_CUC:
         if not payload:
             return
 
-        mapped = self.transformer.map_ai_result(payload)
-        if mapped:
-            self.cloud.publish(TELEMETRY_TOPIC, mapped)
+        node_id, ai_values = self.transformer.map_ai_result(payload)
+        if not node_id or not ai_values:
+            return
+
+        self.ensure_device_connected(node_id)
+        mapped = self.transformer.wrap_gateway_telemetry(node_id, ai_values)
+        self.cloud.publish(TELEMETRY_TOPIC, mapped)
 
     def on_node_status_changed(self, event: dict[str, Any]) -> None:
         raw = self._to_dict(event.get("node", event))
-        node_id = str(raw.get("node_id") or raw.get("device_id") or "")
+        node_id = str(raw.get("node_id") or raw.get("device_id") or "").strip()
         if not node_id:
             return
 
@@ -109,13 +166,37 @@ class CoreIoT_CUC:
 
         with self._lock:
             self._node_states[node_id] = status
-            snapshot = dict(self._node_states)
 
-        mapped = self.transformer.map_node_status(snapshot)
-        self.cloud.publish(TELEMETRY_TOPIC, mapped)
+        if node_id.startswith("grain"):
+            self.ensure_device_connected(node_id)
+            values = self.transformer.map_node_status(status)
+            mapped = self.transformer.wrap_gateway_telemetry(node_id, values)
+            self.cloud.publish(TELEMETRY_TOPIC, mapped)
 
     def on_command_ack_received(self, event: dict[str, Any]) -> None:
         self.command_rpc.handle_command_ack(event)
 
+    def process_manual_timers(self) -> None:
+        """Kiểm tra hết hạn Manual để tự động trả quyền về AUTO và đồng bộ lên CoreIoT."""
+        now = time.time()
+        expired_nodes: list[str] = []
+
+        with self._lock:
+            for node_id, until in list(self._manual_until.items()):
+                if self._control_modes.get(node_id) == "MANUAL" and now >= until:
+                    self._control_modes[node_id] = "AUTO"
+                    del self._manual_until[node_id]
+                    expired_nodes.append(node_id)
+
+        for node_id in expired_nodes:
+            self._traffic.clear_manual_override(node_id)
+            self.ensure_device_connected(node_id)
+            mapped = self.transformer.wrap_gateway_telemetry(
+                node_id, {"control_mode": "AUTO"}
+            )
+            self.cloud.publish(TELEMETRY_TOPIC, mapped)
+            logger.info("[CoreIoT_CUC] Hết thời gian MANUAL của %s -> Tự động chuyển về AUTO", node_id)
+
     def process_timeouts(self, failed_commands: list[Any]) -> None:
         self.command_rpc.handle_timeout(failed_commands)
+        self.process_manual_timers()

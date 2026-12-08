@@ -1,7 +1,7 @@
 import logging
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 from app.cloud.cloud_core_iot import CloudCoreIoT
 from app.cloud.data_transform import DataTransform
 from app.core.dataflow_traffic import DataflowTraffic
@@ -18,16 +18,23 @@ class CommandRPC:
         transformer: DataTransform,
         command_manager: Any,
         dataflow_traffic: DataflowTraffic,
+        on_mode_changed: Optional[Callable[[str, str, float], None]] = None,
+        on_device_ensure: Optional[Callable[[str], None]] = None,
+        get_control_mode: Optional[Callable[[str], str]] = None,
     ) -> None:
         self._cloud = cloud_client
         self._transformer = transformer
         self._command_manager = command_manager
         self._traffic = dataflow_traffic
+        self._on_mode_changed = on_mode_changed
+        self._on_device_ensure = on_device_ensure
+        self._get_control_mode = get_control_mode
 
         self._lock = threading.Lock()
         self._pending_rpcs: dict[str, dict[str, Any]] = {}
         self._handlers: dict[str, Callable[[dict[str, Any]], None]] = {
             "fan.set": self._execute_fan_set,
+            "mode.set": self._execute_mode_set,
         }
 
     @staticmethod
@@ -43,6 +50,27 @@ class CommandRPC:
             or ""
         )
 
+    def _publish_rpc_ack(
+        self,
+        parsed: dict[str, Any],
+        success: bool,
+        error: str = "",
+        extra_values: Optional[dict[str, Any]] = None,
+    ) -> None:
+        node_id = str(parsed.get("node_id") or "").strip()
+        if node_id and self._on_device_ensure:
+            self._on_device_ensure(node_id)
+
+        packets = self._transformer.build_rpc_ack_packets(
+            request_id=parsed["request_id"],
+            parsed_cmd=parsed,
+            success=success,
+            error=error,
+            extra_values=extra_values,
+        )
+        for out_topic, out_payload in packets:
+            self._cloud.publish(out_topic, out_payload)
+
     def send_command_rpc(self, topic: str, raw_payload: dict[str, Any]) -> None:
         """Đón gói RPC thô từ CloudCoreIoT, biên dịch và định tuyến thực thi."""
         parsed = self._transformer.parse_rpc_command(topic, raw_payload)
@@ -53,12 +81,7 @@ class CommandRPC:
         handler = self._handlers.get(parsed["method"])
         if not handler:
             logger.warning("[CommandRPC] Method chưa hỗ trợ: %r (parsed=%s)", parsed["method"], parsed)
-            packets = self._transformer.build_rpc_ack_packets(
-                parsed["request_id"], parsed, success=False, error="Unsupported method"
-            )
-            for out_topic, out_payload in packets:
-                logger.info("[CommandRPC] Gửi RPC error lên %r: %s", out_topic, out_payload)
-                self._cloud.publish(out_topic, out_payload)
+            self._publish_rpc_ack(parsed, success=False, error="Unsupported method")
             return
 
         handler(parsed)
@@ -67,23 +90,29 @@ class CommandRPC:
         node_id = parsed["node_id"]
         params = parsed["params"]
         request_id = parsed["request_id"]
+        duration_s = int(params.get("duration_s", 0))
 
         # 1. Đăng ký giữ quyền thủ công với trọng tài DataflowTraffic
-        self._traffic.request_manual_override(node_id, duration_s=params["duration_s"])
+        self._traffic.request_manual_override(node_id, duration_s=duration_s)
 
-        # 2. Gọi CommandManager đúng chuẩn từ khóa của hệ thống
+        # 2. Gửi lệnh bật/tắt quạt xuống đúng node qua Serial/ESP-NOW
         cmd = self._command_manager.send_command(
             target_node_id=node_id,
             action="fan.set",
             parameters={
                 "enabled": params["enabled"],
-                "duration_s": params["duration_s"],
+                "duration_s": duration_s,
                 "reason": "CoreIoT RPC manual control",
             },
         )
         cmd_id = self._extract_cmd_id(cmd)
         if not cmd_id:
             logger.error("[CommandRPC] Không lấy được command_id khi gửi lệnh xuống %s", node_id)
+            self._publish_rpc_ack(
+                parsed,
+                success=False,
+                error="Failed to enqueue command to node",
+            )
             return
 
         with self._lock:
@@ -93,6 +122,12 @@ class CommandRPC:
                 "created_at": time.monotonic(),
             }
 
+        # Phản hồi xác nhận ngay để giao diện CoreIoT không bị Request timeout
+        extra_values: dict[str, Any] = {}
+        if self._get_control_mode:
+            extra_values["control_mode"] = self._get_control_mode(node_id)
+        self._publish_rpc_ack(parsed, success=True, extra_values=extra_values)
+
         logger.info(
             "[CommandRPC] Đã gửi lệnh fan.set xuống %s (command_id=%s, request_id=%s, params=%s)",
             node_id,
@@ -101,8 +136,43 @@ class CommandRPC:
             params,
         )
 
+    def _execute_mode_set(self, parsed: dict[str, Any]) -> None:
+        node_id = parsed["node_id"]
+        params = parsed["params"]
+        request_id = parsed["request_id"]
+        manual = bool(params.get("manual", False))
+        duration_s = int(params.get("duration_s", 120 if manual else 0))
+
+        if manual:
+            if duration_s <= 0:
+                duration_s = 120
+            manual_until = time.time() + duration_s
+            self._traffic.request_manual_override(node_id, duration_s=duration_s)
+            new_mode = "MANUAL"
+        else:
+            manual_until = 0.0
+            self._traffic.clear_manual_override(node_id)
+            new_mode = "AUTO"
+
+        if self._on_mode_changed:
+            self._on_mode_changed(node_id, new_mode, manual_until)
+
+        self._publish_rpc_ack(
+            parsed,
+            success=True,
+            extra_values={"control_mode": new_mode},
+        )
+
+        logger.info(
+            "[CommandRPC] Đã xử lý mode.set cho %s -> %s (duration_s=%s, request_id=%s)",
+            node_id,
+            new_mode,
+            duration_s,
+            request_id,
+        )
+
     def handle_command_ack(self, ack_event: dict[str, Any]) -> None:
-        """Đối chiếu ACK từ phần cứng; nếu thuộc phiên RPC thì đóng gói phản hồi lên Cloud."""
+        """Đối chiếu ACK từ phần cứng để ghi nhận hoàn tất lệnh."""
         raw = ack_event.model_dump() if hasattr(ack_event, "model_dump") else ack_event.get("ack", ack_event)
         cmd_id = self._extract_cmd_id(raw)
         if not cmd_id:
@@ -117,30 +187,19 @@ class CommandRPC:
         if isinstance(raw, dict):
             status = str(raw.get("status", "OK")).upper()
             success = raw.get("ok", status in {"OK", "ACK", "SUCCESS"})
-            error_msg = str(raw.get("error", "")) if not success else ""
         else:
             status = str(getattr(raw, "status", "OK")).upper()
             success = getattr(raw, "ok", status in {"OK", "ACK", "SUCCESS"})
-            error_msg = str(getattr(raw, "error", "")) if not success else ""
-
-        packets = self._transformer.build_rpc_ack_packets(
-            request_id=pending["request_id"],
-            parsed_cmd=pending["parsed_cmd"],
-            success=bool(success),
-            error=error_msg,
-        )
-        for topic, payload in packets:
-            self._cloud.publish(topic, payload)
 
         logger.info(
-            "[CommandRPC] Hoàn tất phiên RPC request_id=%s (command_id=%s, success=%s)",
+            "[CommandRPC] Phần cứng đã ACK phiên RPC request_id=%s (command_id=%s, success=%s)",
             pending["request_id"],
             cmd_id,
             success,
         )
 
     def handle_timeout(self, failed_commands: list[Any]) -> None:
-        """Xử lý danh sách lệnh quá hạn từ CommandManager để báo lỗi về Dashboard."""
+        """Dọn dẹp các phiên RPC quá hạn từ CommandManager."""
         if not failed_commands:
             return
 
@@ -155,17 +214,8 @@ class CommandRPC:
             if not pending:
                 continue
 
-            packets = self._transformer.build_rpc_ack_packets(
-                request_id=pending["request_id"],
-                parsed_cmd=pending["parsed_cmd"],
-                success=False,
-                error="Device timeout (no ACK from node)",
-            )
-            for topic, payload in packets:
-                self._cloud.publish(topic, payload)
-
             logger.warning(
-                "[CommandRPC] Phiên RPC request_id=%s (command_id=%s) bị timeout",
+                "[CommandRPC] Phiên RPC request_id=%s (command_id=%s) quá hạn ACK từ node",
                 pending["request_id"],
                 cmd_id,
             )

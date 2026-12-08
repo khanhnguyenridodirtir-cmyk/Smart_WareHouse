@@ -9,9 +9,13 @@ load_dotenv(BASE_DIR / ".env")
 COREIOT_HOST: str = os.getenv("COREIOT_HOST", "app.coreiot.io")
 COREIOT_PORT: int = int(os.getenv("COREIOT_PORT", "1883"))
 COREIOT_ACCESS_TOKEN: str = os.getenv("COREIOT_ACCESS_TOKEN", "")
-TELEMETRY_TOPIC :str = os.getenv("TELEMETRY_TOPIC","")
-RPC_RESPONSE_PREFIX :str = os.getenv("RPC_RESPONSE_PREFIX","")
-RPC_REQUEST_TOPIC :str = os.getenv("RPC_REQUEST_TOPIC","")
+GATEWAY_CONNECT_TOPIC: str = os.getenv("GATEWAY_CONNECT_TOPIC", "v1/gateway/connect")
+GATEWAY_DISCONNECT_TOPIC: str = os.getenv("GATEWAY_DISCONNECT_TOPIC", "v1/gateway/disconnect")
+GATEWAY_ATTRIBUTES_TOPIC: str = os.getenv("GATEWAY_ATTRIBUTES_TOPIC", "v1/gateway/attributes")
+TELEMETRY_TOPIC: str = os.getenv("TELEMETRY_TOPIC", "v1/gateway/telemetry")
+GATEWAY_RPC_TOPIC: str = os.getenv("GATEWAY_RPC_TOPIC", "v1/gateway/rpc")
+RPC_RESPONSE_PREFIX: str = os.getenv("RPC_RESPONSE_PREFIX", "v1/devices/me/rpc/response")
+RPC_REQUEST_TOPIC: str = os.getenv("RPC_REQUEST_TOPIC", "v1/devices/me/rpc/request/+")
 #2 Cấu hình serial 
 SERIAL_PORT: str = os.getenv("SERIAL_PORT", "COM3")
 BAUD_RATE: int = int(os.getenv("SERIAL_BAUDRATE", "115200"))
@@ -39,7 +43,7 @@ RETRY_COMMAND_CONFIG = {
 
 # OTA
 OTA_CONFIG = {
-    "chunk_size":192,          # 60 bytes raw -> 120 chars Base64 -> tổng JSON < 245 bytes (chuẩn ESP-NOW)
+    "chunk_size":192,         
     "ack_timeout_s": 5,        # Thời gian chờ ACK cho mỗi gói OTA
     "begin_timeout_s": 10,     # Thời gian chờ xóa Flash khi bắt đầu OTA
     "download_dir": "data/firmware",

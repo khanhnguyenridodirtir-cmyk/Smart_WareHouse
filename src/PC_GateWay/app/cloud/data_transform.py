@@ -1,10 +1,14 @@
+import time
 from typing import Any, Optional
-from app.config import TELEMETRY_TOPIC,RPC_RESPONSE_PREFIX
+from app.config import (
+    GATEWAY_RPC_TOPIC,
+    RPC_RESPONSE_PREFIX,
+    TELEMETRY_TOPIC,
+)
+
 
 class DataTransform:
-    """Chuẩn hóa định dạng dữ liệu giữa PC Gateway và nền tảng CoreIoT."""
-
-    
+    """Chuẩn hóa định dạng dữ liệu giữa PC Gateway và nền tảng CoreIoT (Gateway MQTT API)."""
 
     @staticmethod
     def _is_valid_temp(value: Any) -> bool:
@@ -29,91 +33,167 @@ class DataTransform:
             return value.strip().upper() in {"ON", "TRUE", "1", "HIGH"}
         return False
 
-    def map_telemetry(self, node_id: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Chuyển gói cảm biến nội bộ thành cặp key-value chuẩn Dashboard CoreIoT."""
-        mapped: dict[str, Any] = {}
+    @staticmethod
+    def get_device_type(node_id: str) -> str:
+        """Trả về Device Profile type trên CoreIoT theo node_id."""
+        if node_id.startswith("outdoor"):
+            return "Outdoor Station"
+        return "Grain Node"
 
-        if node_id == "grain-01":
+    def build_connect_payload(self, node_id: str) -> dict[str, str]:
+        """Đóng gói bản tin khai báo thiết bị con lên v1/gateway/connect."""
+        return {
+            "device": node_id,
+            "type": self.get_device_type(node_id),
+        }
+
+    def build_disconnect_payload(self, node_id: str) -> dict[str, str]:
+        """Đóng gói bản tin ngắt kết nối thiết bị con lên v1/gateway/disconnect."""
+        return {"device": node_id}
+
+    @staticmethod
+    def wrap_gateway_telemetry(
+        node_id: str,
+        values: dict[str, Any],
+        ts_ms: Optional[int] = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Đóng gói telemetry theo chuẩn ThingsBoard/CoreIoT Gateway API."""
+        timestamp_ms = ts_ms if ts_ms is not None else int(time.time() * 1000)
+        return {
+            node_id: [
+                {
+                    "ts": timestamp_ms,
+                    "values": values,
+                }
+            ]
+        }
+
+    def map_telemetry_values(self, node_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Chuyển gói cảm biến nội bộ thành dict values chuẩn CoreIoT cho từng node."""
+        values: dict[str, Any] = {}
+
+        if node_id.startswith("grain"):
             air_temp = data.get("air_temperature_c", data.get("temperature"))
             if self._is_valid_temp(air_temp):
-                mapped["air_temperature_c"] = round(float(air_temp), 2)
+                values["air_temperature_c"] = round(float(air_temp), 2)
 
             grain_temp = data.get(
                 "grain_temperature_c",
                 data.get("temperature_object", data.get("grain_temp")),
             )
             if self._is_valid_temp(grain_temp):
-                mapped["grain_temperature_c"] = round(float(grain_temp), 2)
+                values["grain_temperature_c"] = round(float(grain_temp), 2)
 
             air_hum = data.get("air_humidity_pct", data.get("humidity"))
             if self._is_valid_humidity(air_hum):
-                mapped["air_humidity_pct"] = round(float(air_hum), 2)
+                values["air_humidity_pct"] = round(float(air_hum), 2)
 
             if "fan_status" in data or "fan" in data:
                 raw_fan = data.get("fan_status", data.get("fan"))
-                mapped["fan_status"] = self._normalize_bool(raw_fan)
+                values["fan_status"] = self._normalize_bool(raw_fan)
 
-        elif node_id == "outdoor-01":
+        elif node_id.startswith("outdoor"):
             out_temp = data.get(
                 "outdoor_temperature_c",
                 data.get("temperature_out", data.get("temperature")),
             )
             if self._is_valid_temp(out_temp):
-                mapped["outdoor_temperature_c"] = round(float(out_temp), 2)
+                values["outdoor_temperature_c"] = round(float(out_temp), 2)
 
             out_hum = data.get(
                 "outdoor_humidity_pct",
                 data.get("humidity_out", data.get("humidity")),
             )
             if self._is_valid_humidity(out_hum):
-                mapped["outdoor_humidity_pct"] = round(float(out_hum), 2)
+                values["outdoor_humidity_pct"] = round(float(out_hum), 2)
 
-        return mapped
+        return values
 
-    def map_ai_result(self, ai_data: dict[str, Any]) -> dict[str, Any]:
-        """Quy đổi AIResult (mold_risk_level 0/1/2) sang chuẩn mold_risk ('LOW' / 'HIGH')."""
+    def map_telemetry(
+        self,
+        node_id: str,
+        data: dict[str, Any],
+        extra_values: Optional[dict[str, Any]] = None,
+        ts_ms: Optional[int] = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Chuyển gói cảm biến nội bộ thành payload chuẩn v1/gateway/telemetry."""
+        values = self.map_telemetry_values(node_id, data)
+        if extra_values:
+            values.update(extra_values)
+        if not values:
+            return {}
+        return self.wrap_gateway_telemetry(node_id, values, ts_ms=ts_ms)
+
+    def map_ai_result(self, ai_data: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """Quy đổi AIResult sang (node_id, {'mold_risk': 'LOW' | 'MEDIUM' | 'HIGH'})."""
+        node_id = str(ai_data.get("node_id") or ai_data.get("device_id") or "").strip()
         raw_risk = ai_data.get(
             "mold_risk_level",
             ai_data.get("mold_risk", ai_data.get("mold_risk_label", 0)),
         )
         if isinstance(raw_risk, int):
-            risk_str = "LOW" if raw_risk == 0 else "HIGH"
+            if raw_risk <= 0:
+                risk_str = "LOW"
+            elif raw_risk == 1:
+                risk_str = "MEDIUM"
+            else:
+                risk_str = "HIGH"
         else:
             normalized = str(raw_risk).strip().upper()
-            risk_str = "LOW" if normalized in {"SAFE", "LOW", "0"} else "HIGH"
-        return {"mold_risk": risk_str}
+            if normalized in {"SAFE", "LOW", "0"}:
+                risk_str = "LOW"
+            elif normalized in {"WARNING", "MEDIUM", "1"}:
+                risk_str = "MEDIUM"
+            else:
+                risk_str = "HIGH"
+        return node_id, {"mold_risk": risk_str}
 
-    def map_node_status(self, node_states: dict[str, str]) -> dict[str, Any]:
-        """Gom trạng thái từng node thành biến node_status tổng thể."""
-        if not node_states:
-            return {"node_status": "OFFLINE"}
-        all_online = all(
-            str(state).strip().upper() == "ONLINE" for state in node_states.values()
-        )
-        return {"node_status": "ONLINE" if all_online else "OFFLINE"}
+    def map_node_status(self, status: str) -> dict[str, Any]:
+        """Chuẩn hóa trạng thái kết nối của từng node ('ONLINE' / 'OFFLINE')."""
+        normalized = str(status).strip().upper()
+        return {"node_status": "ONLINE" if normalized == "ONLINE" else "OFFLINE"}
 
     def parse_rpc_command(
         self, topic: str, raw_payload: dict[str, Any]
     ) -> Optional[dict[str, Any]]:
-        """Bóc tách gói RPC thô từ CoreIoT thành cấu trúc lệnh sạch cho CommandRPC."""
-        request_id = topic.rsplit("/", 1)[-1].strip()
-        method = str(raw_payload.get("method", "")).strip()
-        params = raw_payload.get("params", {})
+        """Bóc tách gói RPC từ CoreIoT (Gateway RPC hoặc Device RPC) thành lệnh sạch."""
+        is_gateway_rpc = topic.strip() == GATEWAY_RPC_TOPIC.strip() or (
+            "device" in raw_payload and isinstance(raw_payload.get("data"), dict)
+        )
 
-        if not request_id or not method:
+        if is_gateway_rpc:
+            node_id = str(raw_payload.get("device") or "").strip()
+            data = raw_payload.get("data") or {}
+            if not isinstance(data, dict):
+                return None
+            request_id = data.get("id")
+            method = str(data.get("method") or "").strip()
+            params = data.get("params")
+            if params is None:
+                params = {}
+        else:
+            node_id = str(raw_payload.get("device") or "grain-01").strip()
+            request_id = topic.rsplit("/", 1)[-1].strip()
+            method = str(raw_payload.get("method") or "").strip()
+            params = raw_payload.get("params", {})
+
+        if not node_id or request_id is None or str(request_id).strip() == "" or not method:
             return None
 
         if method == "fan.set":
             if isinstance(params, dict):
                 enabled = self._normalize_bool(params.get("enabled", False))
-                duration_s = int(params.get("duration_s", 60 if enabled else 0))
+                default_dur = 120 if enabled else 0
+                raw_dur = params.get("duration_s", default_dur)
+                duration_s = int(raw_dur) if raw_dur is not None else default_dur
             else:
                 enabled = self._normalize_bool(params)
-                duration_s = 60 if enabled else 0
+                duration_s = 120 if enabled else 0
 
             return {
+                "is_gateway_rpc": is_gateway_rpc,
                 "request_id": request_id,
-                "node_id": "grain-01",
+                "node_id": node_id,
                 "method": "fan.set",
                 "params": {
                     "enabled": enabled,
@@ -121,25 +201,72 @@ class DataTransform:
                 },
             }
 
+        if method == "mode.set":
+            if isinstance(params, dict):
+                manual = self._normalize_bool(params.get("manual", False))
+                default_dur = 120 if manual else 0
+                raw_dur = params.get("duration_s", default_dur)
+                duration_s = int(raw_dur) if raw_dur is not None else default_dur
+            else:
+                manual = self._normalize_bool(params)
+                duration_s = 120 if manual else 0
+
+            return {
+                "is_gateway_rpc": is_gateway_rpc,
+                "request_id": request_id,
+                "node_id": node_id,
+                "method": "mode.set",
+                "params": {
+                    "manual": manual,
+                    "duration_s": max(0, duration_s) if manual else 0,
+                },
+            }
+
         return None
 
     def build_rpc_ack_packets(
         self,
-        request_id: str,
+        request_id: Any,
         parsed_cmd: dict[str, Any],
         success: bool,
         error: str = "",
+        extra_values: Optional[dict[str, Any]] = None,
     ) -> list[tuple[str, dict[str, Any]]]:
-        """Đóng gói phản hồi xác nhận RPC và gói đồng bộ trạng thái thiết bị."""
-        response_topic = f"{RPC_RESPONSE_PREFIX}/{request_id}"
-        response_body: dict[str, Any] = {"ok": success}
+        """Đóng gói phản hồi xác nhận RPC và gói telemetry đồng bộ trạng thái node."""
+        node_id = str(parsed_cmd.get("node_id") or "").strip()
+        is_gateway_rpc = bool(parsed_cmd.get("is_gateway_rpc", True))
+
+        ack_data: dict[str, Any] = {"ok": bool(success)}
         if not success and error:
-            response_body["error"] = error
+            ack_data["error"] = error
 
-        packets: list[tuple[str, dict[str, Any]]] = [(response_topic, response_body)]
+        if is_gateway_rpc:
+            packets: list[tuple[str, dict[str, Any]]] = [
+                (
+                    GATEWAY_RPC_TOPIC,
+                    {
+                        "device": node_id,
+                        "id": request_id,
+                        "data": ack_data,
+                    },
+                )
+            ]
+        else:
+            response_topic = f"{RPC_RESPONSE_PREFIX}/{request_id}"
+            packets = [(response_topic, ack_data)]
 
-        if success and parsed_cmd.get("method") == "fan.set":
-            enabled = bool(parsed_cmd.get("params", {}).get("enabled", False))
-            packets.append((TELEMETRY_TOPIC, {"fan_status": enabled}))
+        if success and node_id:
+            telemetry_values: dict[str, Any] = {}
+            if parsed_cmd.get("method") == "fan.set":
+                telemetry_values["fan_status"] = bool(
+                    parsed_cmd.get("params", {}).get("enabled", False)
+                )
+            if extra_values:
+                telemetry_values.update(extra_values)
+
+            if telemetry_values:
+                packets.append(
+                    (TELEMETRY_TOPIC, self.wrap_gateway_telemetry(node_id, telemetry_values))
+                )
 
         return packets
