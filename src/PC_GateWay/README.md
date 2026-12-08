@@ -129,14 +129,29 @@ SERIAL_TIMEOUT=1
 MAX_LINE_SIZE=1024
 ```
 
-### 4.2. Cài thư viện và chạy PC Gateway
+### 4.2. Tạo môi trường, cài thư viện và chạy PC Gateway
 
 Thực hiện trong thư mục `src/PC_GateWay`:
 
+1. **Tạo & kích hoạt môi trường ảo (Windows PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+*(Nếu PowerShell chặn chạy script, chạy `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` hoặc bỏ qua bước `Activate.ps1` và gọi trực tiếp `.\.venv\Scripts\python.exe` ở các lệnh dưới.)*
+
+2. **Cài thư viện & tạo `.env` từ file mẫu:**
 ```powershell
 pip install -r requirements.txt
+copy .env.example .env
+```
+Sau đó mở `.env` và điền `COREIOT_ACCESS_TOKEN` + `SERIAL_PORT` đúng với máy của bạn.
+
+3. **Chạy chương trình:**
+```powershell
 python -m app.main
 ```
+*(Hoặc chạy trực tiếp không cần kích hoạt môi trường: `.\.venv\Scripts\python.exe -m app.main`)*
 
 Sau khi khởi chạy:
 - **Local Web Dashboard:** mở `http://127.0.0.1:8000` trên trình duyệt.

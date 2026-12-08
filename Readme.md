@@ -207,16 +207,34 @@ pio run -e gateway -t upload
 
 ### 2. Cấu hình & chạy PC Gateway
 
-1. Tạo file `src/PC_GateWay/.env` với `COREIOT_ACCESS_TOKEN` và `SERIAL_PORT` phù hợp (xem hướng dẫn chi tiết trong [src/PC_GateWay/README.md](src/PC_GateWay/README.md)).
-2. Khởi chạy Gateway:
+1. Di chuyển vào thư mục `PC_GateWay`, tạo và bật môi trường ảo Python:
 
 ```powershell
 cd src\PC_GateWay
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+*(Nếu PowerShell báo lỗi chặn script, chạy `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` một lần, hoặc không cần bật môi trường mà gọi thẳng `.\.venv\Scripts\python.exe` ở các bước dưới.)*
+
+2. Cài đặt thư viện và tạo file `.env` từ file mẫu:
+
+```powershell
 pip install -r requirements.txt
+copy .env.example .env
+```
+
+Mở `src\PC_GateWay\.env` và điền `COREIOT_ACCESS_TOKEN` của Gateway trên CoreIoT cùng `SERIAL_PORT` (ví dụ `COM3`) đúng với cổng USB đang cắm ESP32 Gateway.
+
+3. Khởi chạy PC Gateway:
+
+```powershell
 python -m app.main
 ```
 
-3. Mở Local Web Dashboard tại `http://127.0.0.1:8000` hoặc theo dõi trực tiếp trên CoreIoT Dashboard.
+*(Hoặc chạy nhanh không cần kích hoạt môi trường: `.\.venv\Scripts\python.exe -m app.main`)*
+
+4. Mở Local Web Dashboard tại `http://127.0.0.1:8000` hoặc theo dõi trực tiếp trên CoreIoT Dashboard.
 
 ---
 
