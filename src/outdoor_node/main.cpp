@@ -20,14 +20,10 @@ uint32_t packetSeq    = 0;
 
 void setup() {
   Serial.begin(115200);
-  delay(800);
-
-  pinMode(PIN_LED, OUTPUT);
-  digitalWrite(PIN_LED, HIGH);
+  delay(600);
 
   gateway.begin();
   sensor.begin();
-  Serial.println("[OUTDOOR] Khoi dong hoan tat, bat dau doc cam bien...");
 }
 
 void loop() {
