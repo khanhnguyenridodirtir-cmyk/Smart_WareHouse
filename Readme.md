@@ -4,6 +4,11 @@ Hệ thống giám sát và bảo quản lương thực thông minh theo kiến 
 
 > Phạm vi demo: phần chấp hành (quạt thông gió) được tích hợp trực tiếp trên `grain_node`, vẫn giữ giao thức lệnh tách biệt (`target_node_id`, `action`) để dễ dàng tách thành actuator node độc lập ở phiên bản triển khai thực tế.
 
+### Định hướng & Mô hình kho hướng tới
+
+- **Mô hình kho mục tiêu:** Hệ thống hướng tới **kho bảo quản nông sản / lương thực (lúa, gạo, ngũ cốc) quy mô vừa và nhỏ** chia thành nhiều khu vực/ô chứa (`grain-01`, `grain-02`, ...) kết hợp một trạm đo môi trường ngoài trời dùng chung (`outdoor-01`).
+- **Mục tiêu vận hành:** Phòng ngừa hiện tượng ủ nhiệt, tăng độ ẩm cân bằng (EMC) và nấm mốc thông qua giám sát liên tục kết hợp **Edge AI** tại chỗ; chỉ kích hoạt quạt thông gió khi không khí bên ngoài thực sự khô hơn bên trong để bảo toàn chất lượng hạt và tiết kiệm điện năng, đồng thời hỗ trợ mở rộng thêm node kho mới mà không cần đi dây mạng phức tạp.
+
 ---
 
 ## Mục tiêu & Tính năng chính
@@ -20,20 +25,32 @@ Hệ thống giám sát và bảo quản lương thực thông minh theo kiến 
 ## Kiến trúc tổng thể
 
 ```mermaid
-flowchart LR
-    IN["Node trong kho (grain_node)<br/>DHT20 • DS18B20 • MQ-135 • Quạt"]
-    OUT["Node ngoài kho (outdoor_node)<br/>Cảm biến Modbus RS485"]
-    HUB["ESP32 Gateway (EspNow_node)<br/>ESP-NOW ↔ USB Serial"]
-    PC["PC Gateway (src/PC_GateWay)<br/>Pipeline • SQLite • Edge AI • Local Web • OTA"]
-    CORE["CoreIoT Cloud<br/>Gateway MQTT API • Dashboard • RuleChain"]
+flowchart TD
+    subgraph T1["Tầng Thiết bị (Cảm biến & Chấp hành)"]
+        direction LR
+        IN["grain_node\nDHT20 • DS18B20 • MQ-135 • Quạt"]
+        OUT["outdoor_node\nModbus RS485"]
+    end
 
-    IN -->|ESP-NOW| HUB
-    OUT -->|ESP-NOW| HUB
-    HUB -->|USB Serial, JSON Lines| PC
-    PC -->|v1/gateway/connect & telemetry| CORE
-    CORE -->|v1/gateway/rpc| PC
-    PC -->|USB Serial| HUB
-    HUB -->|ESP-NOW| IN
+    subgraph T2["Tầng Cầu nối Không dây"]
+        HUB["EspNow_node\nESP32 Gateway"]
+    end
+
+    subgraph T3["Tầng Xử lý Biên (Edge)"]
+        direction LR
+        PC["PC_GateWay\nPipeline • SQLite • Edge AI • OTA"]
+        WEB["Local Web Dashboard\nFastAPI + WebSocket"]
+        PC <-->|HTTP / WebSocket| WEB
+    end
+
+    subgraph T4["Tầng Cloud"]
+        CORE["CoreIoT Cloud\nDashboard • RuleChain • Notification"]
+    end
+
+    IN <-->|ESP-NOW Telemetry / Command / OTA| HUB
+    OUT -->|ESP-NOW Telemetry| HUB
+    HUB <-->|USB Serial - JSON Lines| PC
+    PC <-->|MQTT Gateway API v1/gateway/*| CORE
 ```
 
 | Thành phần | Vai trò | Kết nối chính |
@@ -200,3 +217,13 @@ python -m app.main
 ```
 
 3. Mở Local Web Dashboard tại `http://127.0.0.1:8000` hoặc theo dõi trực tiếp trên CoreIoT Dashboard.
+
+---
+
+## Nhóm tác giả & Phân công nhiệm vụ
+
+| Thành viên | Vai trò & Nhiệm vụ chính |
+| --- | --- |
+| **Phan Quốc Huy** | Xử lý phần cứng, phát triển firmware các node cảm biến (`grain_node`, `outdoor_node`), truyền thông không dây ESP-NOW (`EspNow_node`) và cơ chế cập nhật OTA trên thiết bị. |
+| **Nguyễn Duy Khánh** | Thiết kế và phát triển `PC_GateWay`, xây dựng pipeline xử lý/lưu trữ, giao tiếp với `EspNow_node` qua cáp USB/Serial và kết nối với CoreIoT Cloud. |
+| **Trương Đình Huấn** | Triển khai nền tảng CoreIoT (Dashboard, RuleChain, Notification), hỗ trợ thiết kế Local Dashboard và đồng bộ hai chiều giữa hai Dashboard. |
