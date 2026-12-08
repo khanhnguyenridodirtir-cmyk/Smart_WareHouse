@@ -6,7 +6,6 @@ Hệ thống giám sát và bảo quản lương thực thông minh theo kiến 
 
 ### Định hướng & Mô hình kho hướng tới
 
-<<<<<<< HEAD
 - **Mô hình kho mục tiêu:** Hệ thống hướng tới **kho bảo quản nông sản / lương thực (lúa, gạo, ngũ cốc) quy mô vừa và nhỏ** chia thành nhiều khu vực/ô chứa (`grain-01`, `grain-02`, ...) kết hợp một trạm đo môi trường ngoài trời dùng chung (`outdoor-01`).
 - **Mục tiêu vận hành:** Phòng ngừa hiện tượng ủ nhiệt, tăng độ ẩm cân bằng (EMC) và nấm mốc thông qua giám sát liên tục kết hợp **Edge AI** tại chỗ; chỉ kích hoạt quạt thông gió khi không khí bên ngoài thực sự khô hơn bên trong để bảo toàn chất lượng hạt và tiết kiệm điện năng, đồng thời hỗ trợ mở rộng thêm node kho mới mà không cần đi dây mạng phức tạp.
 
@@ -23,18 +22,6 @@ Hệ thống giám sát và bảo quản lương thực thông minh theo kiến 
 
 ---
 
-=======
-- Theo dõi môi trường trong kho và nhiệt độ khối lương thực để nhận biết nguy cơ bảo quản.
-- Theo dõi nhiệt độ/độ ẩm môi trường bên ngoài, làm đầu vào đánh giá và điều khiển thông gió.
-- Ra quyết định nhanh tại chỗ bằng Edge AI, không phụ thuộc hoàn toàn vào Internet.
-- Gửi telemetry, cảnh báo và trạng thái hệ thống đến Core IoT để giám sát tập trung.
-## Phân công / Phân việc
-| Tên thành viên | Vai trò | Tên nhánh phụ trách |
-| --- | --- | --- |
-|Phan Quốc Huy     |  Thực hiện tầng vật lý nhánh  | feature/grain-sensors|
-|Nguyễn Duy Khánh  |   Thực hiện tầng kết nối + AI tại gateway |feature/espnow-pcGateway|
-|Trương Đình Huấn|Xây dựng rule chain - cloud - CoreIoT|feature/coreiot-cloud|
->>>>>>> 9e87a2ea867b123ae57b889a970d89506675f48d
 ## Kiến trúc tổng thể
 
 ```mermaid
