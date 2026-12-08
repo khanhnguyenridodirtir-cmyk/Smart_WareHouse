@@ -2,243 +2,163 @@
 
 ## 1. Giới thiệu
 
-PC Gateway là thành phần xử lý tại biên (Edge Gateway) của hệ thống Smart Grain Warehouse. Đây là lớp trung gian kết nối giữa ESP32 Gateway và Core IoT, chịu trách nhiệm tiếp nhận, xử lý, phân tích và đồng bộ dữ liệu từ các thiết bị cảm biến trong kho.
+**PC Gateway** là thành phần xử lý tại biên (Edge Gateway) của hệ thống **Smart Grain Warehouse**. Đây là lớp trung gian kết nối giữa **ESP32 Gateway** (qua USB/Serial) và nền tảng **CoreIoT Cloud** (qua MQTT Gateway API), chịu trách nhiệm tiếp nhận, xử lý, phân tích AI, điều khiển quạt thông gió, nạp OTA và đồng bộ dữ liệu hai chiều với cả **Local Web Dashboard** lẫn **CoreIoT**.
 
-Khác với ESP32 Gateway, vốn đảm nhiệm việc quản lý kết nối ESP-NOW và giao tiếp với các node cảm biến, PC Gateway tập trung vào xử lý dữ liệu ở mức ứng dụng. Hệ thống được xây dựng bằng Python, cho phép mở rộng các chức năng phân tích dữ liệu, phát hiện rủi ro và điều khiển thiết bị tại chỗ.
+Các chức năng chính đang triển khai:
 
-Các chức năng chính:
-
-- **Data Acquisition:** Tiếp nhận telemetry dạng JSON từ ESP32 Gateway thông qua USB/Serial.
-- **Data Processing:** Kiểm tra tính hợp lệ, chuẩn hóa và loại bỏ dữ liệu trùng lặp hoặc không còn phù hợp.
-- **Edge Intelligence:** Phân tích dữ liệu tại chỗ bằng Rule Engine hoặc Edge AI nhằm phát hiện các nguy cơ ảnh hưởng đến chất lượng và an toàn của lương thực.
-- **Local Storage:** Lưu trữ dữ liệu và hàng đợi đồng bộ bằng SQLite, đảm bảo dữ liệu không bị mất khi kết nối Internet gián đoạn.
-- **Cloud Synchronization:** Đồng bộ telemetry, cảnh báo và trạng thái thiết bị lên Core IoT.
-- **Device Control:** Tiếp nhận và định tuyến lệnh điều khiển từ Core IoT hoặc quyết định cục bộ xuống ESP32 Gateway.
-
-### 1.1. Nguyên tắc thiết kế
-
-Hệ thống được xây dựng dựa trên các nguyên tắc sau:
-
-1. **Separation of Responsibilities:** Mỗi module chỉ đảm nhiệm một nhóm chức năng cụ thể, hạn chế phụ thuộc trực tiếp giữa các thành phần.
-2. **Edge-first Processing:** Các chức năng phát hiện rủi ro quan trọng phải hoạt động được ngay cả khi mất kết nối Internet.
-3. **Data Reliability:** Telemetry hợp lệ phải được lưu vào bộ nhớ cục bộ trước khi thực hiện đồng bộ lên Cloud.
-4. **Traceable Control:** Mỗi quyết định điều khiển cần lưu lại nguồn quyết định, lý do, thời điểm và trạng thái phản hồi ACK.
-5. **Single Serial Ownership:** Chỉ một thành phần được phép quản lý và mở kết nối Serial đến ESP32 Gateway tại một thời điểm.
+- **Data Acquisition & Serial Ownership:** Tiếp nhận telemetry và ACK dạng JSON Lines từ ESP32 Gateway qua USB/Serial (`SerialPC`).
+- **Data Processing Pipeline:** Giải mã, kiểm tra schema/version, chuẩn hóa, khử trùng lặp và ánh xạ dữ liệu sang Pydantic models (`telemetry`, `command`, `response`).
+- **Local Storage:** Lưu trữ lịch sử telemetry và nhật ký lệnh/ACK vào SQLite (`data/granary.db`).
+- **Edge AI & Fan Control:** Dự đoán nguy cơ nấm mốc (`mold_risk`: `SAFE`/`WARNING`/`DANGER`), số ngày bảo quản an toàn (`ssl_days`), độ ẩm cân bằng (`EMC`) và độ ẩm tuyệt đối (`AH_in`, `AH_out`) bằng mô hình Random Forest (`mold_classifier.pkl`, `ssl_regressor.pkl`) kết hợp lớp bảo vệ quá nhiệt; tự động quyết định bật/tắt quạt thông gió.
+- **Manual/Auto Arbitration (`DataflowTraffic`):** Trọng tài phân quyền giữa người dùng (Local Web / CoreIoT RPC) và AI với cơ chế giữ quyền `MANUAL` có đếm ngược (các mức `2 phút`, `5 phút`, `25 phút`, `60 phút`) và tự động trả về `AUTO` khi hết giờ.
+- **Local Web Dashboard:** Giao diện web thời gian thực (FastAPI + WebSocket tại `http://127.0.0.1:8000`) hỗ trợ nhiều kho (`grain-*`), biểu đồ lịch sử, điều khiển quạt, giả lập AI, đăng ký/xóa kho và nạp OTA.
+- **CoreIoT Cloud Synchronization (Gateway MQTT API):** Kết nối `app.coreiot.io` qua `v1/gateway/*`, tự động khai báo thiết bị con (`v1/gateway/connect`), đẩy telemetry theo từng kho (`v1/gateway/telemetry`), xử lý RPC 2 chiều (`v1/gateway/rpc`: `fan.set`, `mode.set`, `ota.start`) và đồng bộ tức thời với Local Dashboard.
+- **OTA Firmware Manager:** Nạp firmware `.bin` không chặn theo cơ chế Stop-and-Wait (`192 bytes/chunk`) qua Serial → ESP-NOW từ file cục bộ hoặc URL `http/https`, đồng thời đẩy tiến độ (`ota_progress`, `ota_state`, `ota_chunk`) lên cả Local Web và CoreIoT.
 
 ---
 
 ## 2. Kiến trúc thư mục
 
-Cấu trúc thư mục được tổ chức theo chức năng, giúp phân chia trách nhiệm giữa các module và thuận tiện cho việc mở rộng hệ thống.
-
 ```text
 PC_GateWay/
-│
 ├── app/
-│   │
-│   ├── main.py
-│   │
+│   ├── main.py                        # Khởi tạo hệ thống, vòng lặp Serial, HealthMonitor, OTA & CoreIoT
+│   ├── ai/
+│   │   ├── controller.py              # Điều phối dự đoán AI, safety guard & quyết định bật/tắt quạt
+│   │   ├── feature_extractor.py       # Tính EMC, AH và trích xuất vector đặc trưng
+│   │   ├── predictor.py               # Nạp model .pkl và suy luận nguy cơ nấm mốc / SSL
+│   │   └── state_cache.py             # Cache trạng thái node kho, outdoor-01 & chế độ giả lập
+│   ├── cloud/
+│   │   ├── cloud_core_iot.py          # MQTT client (paho-mqtt) kết nối CoreIoT, reconnect bất đồng bộ
+│   │   ├── core_iot_cuc.py            # Điều phối Gateway API (connect, telemetry, OTA progress, manual timer)
+│   │   ├── command_rpc.py             # Xử lý RPC từ CoreIoT (fan.set, mode.set, ota.start) & trả ACK
+│   │   └── data_transform.py          # Chuẩn hóa payload v1/gateway/* và parse RPC
 │   ├── communication/
-│   │   ├── __init__.py
-│   │   └── serial_client.py
-│   │
+│   │   └── serial_client.py           # Đọc/ghi JSON Lines qua cổng Serial (COM)
 │   ├── config/
 │   │   ├── __init__.py
-│   │   └── setting.py
-│   │
+│   │   └── setting.py                 # Đọc biến môi trường .env (Serial, CoreIoT, OTA, Retry)
 │   ├── core/
-│   │   ├── __init__.py
-│   │   ├── pipeline.py
-│   │   ├── dispatcher.py
-│   │   └── hooks.py
-│   │
+│   │   ├── command_manager.py         # Quản lý hàng đợi lệnh, retry & đối chiếu ACK
+│   │   ├── dataflow_traffic.py        # Trọng tài phân quyền AUTO / MANUAL giữa người dùng và AI
+│   │   ├── dispatcher.py              # Event bus nội bộ (telemetry_received, ai_evaluated, ...)
+│   │   ├── health_monitor.py          # Theo dõi trạng thái ONLINE/OFFLINE của các node
+│   │   ├── hooks.py                   # Hook mở rộng cho pipeline
+│   │   └── pipeline.py                # Luồng xử lý gói tin vào -> lưu DB -> dispatch sự kiện
+│   ├── dashboard/
+│   │   ├── dashboard_cuc.py           # Kết nối Local Dashboard với Dispatcher & CoreIoT_CUC
+│   │   ├── dashboard_command.py       # Xử lý thao tác từ Local Web (quạt, giả lập AI, OTA, quản lý node)
+│   │   ├── dashboard_server.py        # HTTP + WebSocket server (FastAPI / Uvicorn)
+│   │   ├── dashboard_transform.py     # Quản lý danh sách kho động, lịch sử biểu đồ & nhật ký lệnh
+│   │   └── static/                    # Giao diện web (index.html, app.js, styles.css)
 │   ├── models/
-│   │   ├── __init__.py
+│   │   ├── ai_result.py
 │   │   ├── base.py
-│   │   ├── telemetry.py
 │   │   ├── command.py
 │   │   ├── response.py
-│   │   └── ai_result.py
-│   │
+│   │   └── telemetry.py
+│   ├── ota/
+│   │   └── ota_manager.py             # Quản lý tiến trình nạp OTA (ota.begin / ota.chunk / ota.end)
 │   ├── processing/
-│   │   ├── __init__.py
 │   │   ├── decoder.py
-│   │   ├── validator.py
+│   │   ├── deduplicator.py
+│   │   ├── mapper.py
 │   │   ├── normalizer.py
-│   │   └── deduplicator.py
-│   │
-│   ├── storage/
-│   │   ├── __init__.py
-│   │   ├── database.py
-│   │   └── telemetry_repository.py
-│   │
-│   ├── ai/
-│   │   ├── __init__.py
-│   │   ├── rule_engine.py
-│   │   └── risk_analyzer.py
-│   │
-│   └── cloud/
-│       ├── __init__.py
-│       └── cloud_client.py
-│
+│   │   └── validator.py
+│   └── storage/
+│       ├── command_repository.py      # Lưu lệnh & ACK vào SQLite
+│       ├── database.py                # Khởi tạo kết nối & bảng SQLite
+│       └── telemetry_repository.py    # Lưu & truy vấn telemetry
 ├── data/
-│
+│   ├── firmware/                      # Thư mục lưu file .bin phục vụ OTA
+│   ├── models/                        # Model AI đã huấn luyện (mold_classifier.pkl, ssl_regressor.pkl)
+│   └── granary.db                     # CSDL SQLite runtime (không commit dữ liệu runtime)
+├── scripts/
+│   └── train_ai_model.py              # Script sinh dữ liệu ASABE/FAO & huấn luyện lại model AI
 ├── tests/
-│
-├── .env
-├── .gitignore
+│   ├── test_coreiot_gateway.py        # Unit test Gateway MQTT API, RPC, OTA progress & đồng bộ 2 chiều
+│   ├── test_ota_virtual.py            # Kiểm thử luồng OTA giả lập với ESP32 Bridge ảo
+│   └── ...                            # Các test cho AI, database, mapper, processing, health_monitor
+├── .env                               # Biến môi trường thực tế (không commit lên Git)
 ├── requirements.txt
 └── README.md
 ```
 
-### 2.1. Mô tả các thành phần
+---
 
-| Thành phần | Chức năng |
-|---|---|
-| `main.py` | Điểm khởi chạy ứng dụng, khởi tạo và quản lý vòng đời Gateway. |
-| `communication/` | Quản lý giao tiếp với phần cứng và các giao thức truyền thông. |
-| `config/` | Lưu trữ cấu hình hệ thống như Serial, Database và AI. |
-| `core/` | Điều phối hoạt động, quản lý pipeline, dispatcher và hooks. |
-| `models/` | Định nghĩa các cấu trúc dữ liệu dùng chung trong hệ thống. |
-| `processing/` | Giải mã, xác thực, chuẩn hóa và xử lý dữ liệu đầu vào. |
-| `storage/` | Quản lý SQLite, lịch sử dữ liệu và hàng đợi đồng bộ. |
-| `ai/` | Phân tích dữ liệu, xây dựng Rule Engine và đánh giá rủi ro. |
-| `cloud/` | Quản lý kết nối và đồng bộ dữ liệu với Core IoT. |
-| `data/` | Lưu trữ Database và dữ liệu runtime tại máy Gateway. |
-| `tests/` | Chứa các chương trình kiểm thử cho từng module và toàn hệ thống. |
+## 3. Giao thức & Đồng bộ CoreIoT (Gateway MQTT API)
 
-### 2.2. Trách nhiệm chi tiết của các module
+`PC_GateWay` kết nối lên CoreIoT bằng Access Token của Gateway (`pc-gateway-01`) qua bộ topic trong `.env` / `app/config/setting.py`:
 
-**Communication**
-
-- `serial_client.py`: Quản lý kết nối Serial với ESP32 Gateway, đọc và gửi dữ liệu theo giao thức JSON Lines.
-- Chỉ module này được trực tiếp sở hữu kết nối Serial.
-
-**Config**
-
-- `setting.py`: Quản lý các thông số cấu hình như cổng Serial, baud rate, đường dẫn Database và trạng thái bật/tắt AI.
-
-**Core**
-
-- `pipeline.py`: Kết nối các thành phần thành luồng xử lý thống nhất.
-- `dispatcher.py`: Phân phối sự kiện đến các thành phần đã đăng ký.
-- `hooks.py`: Cung cấp cơ chế đăng ký callback để các module có thể mở rộng chức năng mà không cần sửa trực tiếp pipeline.
-
-**Models**
-
-- `base.py`: Định nghĩa các thành phần dữ liệu cơ sở và cấu hình dùng chung.
-- `telemetry.py`: Định nghĩa dữ liệu cảm biến nhận từ các node.
-- `command.py`: Định nghĩa cấu trúc lệnh điều khiển.
-- `response.py`: Định nghĩa phản hồi và trạng thái ACK.
-- `ai_result.py`: Định nghĩa kết quả phân tích và đánh giá rủi ro.
-
-**Processing**
-
-- `decoder.py`: Chuyển đổi dữ liệu JSON thành các đối tượng Model.
-- `validator.py`: Kiểm tra schema, version, type và tính hợp lệ của dữ liệu.
-- `normalizer.py`: Chuẩn hóa đơn vị đo và bổ sung thông tin thời gian tiếp nhận.
-- `deduplicator.py`: Phát hiện và loại bỏ các gói dữ liệu trùng lặp hoặc quá cũ.
-- `mapper.py` : Ánh xạ dữ liệu đầu vào thành object với kiểu được thiết lập trong models.
-
-**Storage**
-
-- `database.py`: Quản lý kết nối, khởi tạo và thao tác với SQLite.
-- `telemetry_repository.py`: Cung cấp giao diện lưu trữ và truy xuất telemetry, cảnh báo và hàng đợi đồng bộ.
-
-**AI**
-
-- `rule_engine.py`: Thực thi các luật đánh giá dựa trên ngưỡng và điều kiện được cấu hình.
-- `risk_analyzer.py`: Tổng hợp dữ liệu và đánh giá mức độ rủi ro của môi trường bảo quản.
-
-**Cloud**
-
-- `cloud_client.py`: Quản lý giao tiếp với Core IoT thông qua MQTT hoặc HTTPS, bao gồm đồng bộ dữ liệu và tiếp nhận lệnh.
+- **`v1/gateway/connect`**: Tự động khai báo node con lần đầu trong phiên MQTT:
+  - Kho lương thực (`grain-*`): `{"device": "<node_id>", "type": "Grain Node"}`
+  - Trạm ngoài trời (`outdoor-*`): `{"device": "outdoor-01", "type": "Outdoor Station"}`
+- **`v1/gateway/telemetry`**: Đẩy dữ liệu dạng `{"<device>": [{"ts": <epoch_ms>, "values": {...}}]}`:
+  - **Grain Node:** `air_temperature_c`, `grain_temperature_c`, `air_humidity_pct`, `air_quality_ppm`, `mold_risk` (`LOW`/`MEDIUM`/`HIGH`), `fan_status`, `node_status` (`ONLINE`/`OFFLINE`), `control_mode` (`AUTO`/`MANUAL`), và tiến độ OTA (`ota_progress`, `ota_state`, `ota_chunk`).
+  - **Outdoor Station:** `outdoor_temperature_c`, `outdoor_humidity_pct`.
+- **`v1/gateway/rpc`**: Nhận và phản hồi ACK cho các lệnh theo từng node:
+  - `fan.set`: Bật/tắt quạt (`enabled`, `duration_s`).
+  - `mode.set`: Chuyển `AUTO` / `MANUAL` với thời gian giữ (`duration_s`, mặc định `120s`).
+  - `ota.start`: Kích hoạt nạp OTA từ đường dẫn cục bộ trên PC Gateway, URL `http/https`, hoặc dữ liệu base64.
 
 ---
 
-## 3. Quy ước lập trình
+## 4. Cài đặt, Vận hành và Kiểm thử
 
-Để đảm bảo mã nguồn nhất quán và dễ bảo trì, toàn bộ dự án sử dụng các quy ước sau.
+### 4.1. Cấu hình `.env`
 
-### 3.1. Quy ước đặt tên
+Tạo file `.env` tại `src/PC_GateWay/.env` (không đưa token thật lên Git):
 
-Tuân theo phong cách PEP 8 của Python.
+```env
+COREIOT_HOST=app.coreiot.io
+COREIOT_PORT=1883
+COREIOT_ACCESS_TOKEN=<GATEWAY_ACCESS_TOKEN>
 
-| Đối tượng | Quy ước | Ví dụ |
-|---|---|---|
-| Tên thư mục | `snake_case` | `communication/` |
-| Tên file | `snake_case.py` | `serial_client.py` |
-| Class | `PascalCase` | `GrainTelemetry` |
-| Function | `snake_case` | `validate_telemetry()` |
-| Variable | `snake_case` | `device_id` |
-| Constant | `UPPER_SNAKE_CASE` | `MAX_LINE_SIZE` |
-| Private method/attribute | Bắt đầu bằng `_` | `_parse_message()` |
+GATEWAY_CONNECT_TOPIC="v1/gateway/connect"
+GATEWAY_DISCONNECT_TOPIC="v1/gateway/disconnect"
+GATEWAY_ATTRIBUTES_TOPIC="v1/gateway/attributes"
+TELEMETRY_TOPIC="v1/gateway/telemetry"
+GATEWAY_RPC_TOPIC="v1/gateway/rpc"
+RPC_REQUEST_TOPIC="v1/devices/me/rpc/request/+"
+RPC_RESPONSE_PREFIX="v1/devices/me/rpc/response"
 
-Không sử dụng chữ hoa tùy tiện trong tên file hoặc tên thư mục.
+SERIAL_PORT=COM3
+SERIAL_BAUDRATE=115200
+PROTOCOL_VERSION=1
+SERIAL_TIMEOUT=1
+MAX_LINE_SIZE=1024
+```
 
-### 3.2. Quy ước thiết kế module
+### 4.2. Cài thư viện và chạy PC Gateway
 
-Mỗi module cần tuân thủ các nguyên tắc:
+Thực hiện trong thư mục `src/PC_GateWay`:
 
-1. **Single Responsibility:** Một module chỉ nên đảm nhiệm một nhóm chức năng có liên quan.
-2. **Loose Coupling:** Hạn chế phụ thuộc trực tiếp vào implementation của module khác.
-3. **High Cohesion:** Các thành phần trong cùng module phải có chức năng liên quan chặt chẽ.
-4. **Explicit Dependencies:** Các thành phần cần thiết nên được truyền vào thông qua constructor hoặc tham số thay vì truy cập trực tiếp biến toàn cục.
-5. **Interface Consistency:** Các module giao tiếp thông qua Model hoặc interface đã thống nhất.
+```powershell
+pip install -r requirements.txt
+python -m app.main
+```
 
-Không thực hiện các thao tác thuộc module khác một cách trực tiếp. Ví dụ, `decoder.py` không được tự ghi Database hoặc gửi lệnh Serial.
+Sau khi khởi chạy:
+- **Local Web Dashboard:** mở `http://127.0.0.1:8000` trên trình duyệt.
+- **Lệnh CLI nhanh trên terminal:** `ota`, `sim on`, `sim off`.
 
-### 3.3. Quy ước dữ liệu
+### 4.3. Huấn luyện lại model AI (tùy chọn)
 
-- Các cấu trúc dữ liệu trao đổi giữa các module phải được định nghĩa trong `models/`.
-- Sử dụng Pydantic để kiểm tra và xác thực dữ liệu đầu vào.
-- Phân biệt rõ dữ liệu thô nhận từ thiết bị và dữ liệu đã được chuẩn hóa.
-- Thời gian lưu trữ sử dụng UTC và định dạng ISO 8601.
-- Các đơn vị đo phải được thống nhất, ví dụ nhiệt độ sử dụng °C và độ ẩm sử dụng %.
-- Các bản tin phải có `type` và `version` để hỗ trợ kiểm soát phiên bản giao thức.
+```powershell
+python -m scripts.train_ai_model
+```
 
-### 3.4. Quy ước xử lý lỗi
+### 4.4. Chạy kiểm thử
 
-- Không sử dụng `except:` trống để bỏ qua mọi lỗi.
-- Chỉ bắt các exception có thể xử lý tại module hiện tại.
-- Lỗi dữ liệu đầu vào không được làm dừng toàn bộ pipeline.
-- Lỗi kết nối cần được ghi log và xử lý bằng cơ chế reconnect có kiểm soát.
-- Không che giấu lỗi bằng cách trả về dữ liệu mặc định không hợp lệ.
-
-### 3.5. Quy ước Logging
-
-Sử dụng module `logging` có sẵn của Python thay vì sử dụng `print()` trong mã nguồn chính thức. Ngoài ra còn hổ trợ chế độ DEBUG thông qua cờ DEBUG_MODE ở setting nếu không muốn hiện log quá nhiều chỉ muốn để các log quan trọng thì có thể tắt cờ DEBUG_MODE.
-
-Các mức logging:
-
-| Level | Mục đích |
-|---|---|
-| `DEBUG` | Thông tin phục vụ kiểm tra và phát triển. |
-| `INFO` | Thông tin hoạt động bình thường của hệ thống. |
-| `WARNING` | Sự kiện bất thường nhưng hệ thống vẫn tiếp tục hoạt động. |
-| `ERROR` | Lỗi xử lý hoặc lỗi giao tiếp cần được ghi nhận. |
-| `CRITICAL` | Lỗi nghiêm trọng ảnh hưởng đến khả năng hoạt động của hệ thống. |
-
-### 3.6. Quy ước kiểm thử
-
-- Mỗi module quan trọng cần có unit test tương ứng.
-- Kiểm thử cả trường hợp dữ liệu hợp lệ và không hợp lệ.
-- Sử dụng dữ liệu giả lập để kiểm thử Serial, Database và Cloud khi không có phần cứng thực tế.
-- Các chức năng liên quan đến điều khiển phải kiểm tra cả trường hợp ACK thành công, thất bại và timeout.
-- Không phụ thuộc vào thiết bị thật trong các unit test thông thường.
+```powershell
+python -m unittest tests/test_coreiot_gateway.py -v
+python tests/test_ota_virtual.py
+```
 
 ---
 
-## 4. Nguyên tắc mở rộng và phát triển
+## 5. Quy ước lập trình & Logging
 
-Trong quá trình phát triển, cần tuân thủ một số nguyên tắc:
-
-- Không đưa logic xử lý nghiệp vụ vào `main.py`.
-- Không để AI phụ thuộc trực tiếp vào Serial hoặc Cloud.
-- Không để Cloud Client tự ý thay đổi dữ liệu gốc trong Database.
-- Không gửi telemetry lên Cloud trước khi lưu thành công vào hàng đợi cục bộ.
-- Không phát lệnh điều khiển nếu chưa hoàn tất bước xác thực lệnh.
-- Các quyết định điều khiển phải có thông tin truy vết và cơ chế xác nhận ACK.
-- Mỗi chức năng mới cần được đặt vào module có trách nhiệm tương ứng, tránh tập trung quá nhiều logic vào một file.
-
-**Lưu ý:** Cấu trúc thư mục trên là kiến trúc mục tiêu của PC Gateway. Các file chưa được triển khai sẽ được bổ sung theo từng giai đoạn, không yêu cầu tạo sẵn toàn bộ implementation ngay từ đầu.
+- **Đặt tên (PEP 8):** Thư mục/file/hàm/biến dùng `snake_case`, class dùng `PascalCase`, hằng số dùng `UPPER_SNAKE_CASE`.
+- **Tách biệt trách nhiệm:** Module `processing/` không tự ghi DB hay gửi Serial; `ai/` không phụ thuộc trực tiếp vào Serial hoặc Cloud; mọi sự kiện giao tiếp qua `Dispatcher` và Pydantic models trong `models/`.
+- **Logging:** Dùng module `logging` chuẩn của Python; điều chỉnh mức log `DEBUG` / `INFO` qua cờ `DEBUG_MODE` trong [setting.py](file:///d:/EmberdedCoding/Smart_WareHouse/src/PC_GateWay/app/config/setting.py#L27).
