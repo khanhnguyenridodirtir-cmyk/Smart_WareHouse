@@ -30,6 +30,7 @@ class TestCoreIoTGateway(unittest.TestCase):
                 "temperature": 28.5,
                 "temperature_object": 30.1,
                 "humidity": 65.2,
+                "air_quality": 412.6,
                 "fan_status": "ON",
             },
             extra_values={"node_status": "ONLINE", "control_mode": "AUTO"},
@@ -45,6 +46,7 @@ class TestCoreIoTGateway(unittest.TestCase):
                             "air_temperature_c": 28.5,
                             "grain_temperature_c": 30.1,
                             "air_humidity_pct": 65.2,
+                            "air_quality_ppm": 412.6,
                             "fan_status": True,
                             "node_status": "ONLINE",
                             "control_mode": "AUTO",
@@ -237,6 +239,109 @@ class TestCoreIoTGateway(unittest.TestCase):
         ]
         self.assertTrue(
             any(p["grain-01"][0]["values"] == {"control_mode": "AUTO"} for p in published_auto)
+        )
+
+    def test_ota_start_rpc_from_coreiot(self):
+        cmd_mgr = MagicMock()
+        traffic = DataflowTraffic(default_manual_hold_s=120)
+        ota_mgr = MagicMock()
+        ota_mgr.is_busy = False
+        ota_mgr.start_ota.return_value = True
+
+        cuc = CoreIoT_CUC(
+            access_token="dummy-token",
+            command_manager=cmd_mgr,
+            dataflow_traffic=traffic,
+            ota_manager=ota_mgr,
+        )
+        cuc.cloud = MagicMock()
+        cuc.cloud.is_connected.return_value = True
+        cuc.cloud.publish.return_value = True
+        cuc.command_rpc._cloud = cuc.cloud
+
+        cuc.command_rpc.send_command_rpc(
+            GATEWAY_RPC_TOPIC,
+            {
+                "device": "grain-01",
+                "data": {
+                    "id": 99,
+                    "method": "ota.start",
+                    "params": {"url": "data/firmware/grain_v2.bin"},
+                },
+            },
+        )
+        ota_mgr.start_ota.assert_called_once_with("grain-01", "data/firmware/grain_v2.bin")
+        cuc.cloud.publish.assert_any_call(
+            GATEWAY_RPC_TOPIC,
+            {"device": "grain-01", "id": 99, "data": {"ok": True}},
+        )
+
+    def test_ota_progress_telemetry_sync(self):
+        cmd_mgr = MagicMock()
+        traffic = DataflowTraffic(default_manual_hold_s=120)
+        ota_mgr = MagicMock()
+
+        cuc = CoreIoT_CUC(
+            access_token="dummy-token",
+            command_manager=cmd_mgr,
+            dataflow_traffic=traffic,
+            ota_manager=ota_mgr,
+        )
+        cuc.cloud = MagicMock()
+        cuc.cloud.is_connected.return_value = True
+        cuc.cloud.publish.return_value = True
+
+        # 1. Sending chunks (5/10 -> 50.0%)
+        ota_mgr.is_busy = True
+        ota_mgr.state = "sending_chunks"
+        ota_mgr.target_node_id = "grain-01"
+        ota_mgr.total_chunks = 10
+        ota_mgr.current_chunk_idx = 4
+        ota_mgr.active_command_id = "cmd-ota-5"
+        cuc.sync_ota_progress()
+
+        sent_mid = [
+            call.args[1]
+            for call in cuc.cloud.publish.call_args_list
+            if call.args[0] == TELEMETRY_TOPIC
+        ]
+        self.assertTrue(
+            any(
+                p["grain-01"][0]["values"] == {
+                    "ota_progress": 50.0,
+                    "ota_state": "UPDATING",
+                    "ota_chunk": "5/10",
+                }
+                for p in sent_mid
+            )
+        )
+
+        # 2. Sending end -> Idle (COMPLETED 100%)
+        cuc.cloud.publish.reset_mock()
+        ota_mgr.state = "sending_end"
+        ota_mgr.current_chunk_idx = 10
+        ota_mgr.active_command_id = "cmd-ota-end"
+        cuc.sync_ota_progress()
+
+        ota_mgr.is_busy = False
+        ota_mgr.state = "idle"
+        ota_mgr.target_node_id = None
+        cuc.sync_ota_progress()
+
+        sent_done = [
+            call.args[1]
+            for call in cuc.cloud.publish.call_args_list
+            if call.args[0] == TELEMETRY_TOPIC
+        ]
+        self.assertTrue(
+            any(
+                p["grain-01"][0]["values"] == {
+                    "ota_progress": 100.0,
+                    "ota_state": "COMPLETED",
+                    "ota_chunk": "10/10",
+                }
+                for p in sent_done
+            )
         )
 
 

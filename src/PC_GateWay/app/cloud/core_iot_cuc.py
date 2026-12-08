@@ -22,6 +22,7 @@ class CoreIoT_CUC:
         hostname: str = "",
         port: int = -1,
         tracked_nodes: Iterable[str] = ("grain-01", "outdoor-01"),
+        ota_manager: Any = None,
     ) -> None:
         self._lock = threading.Lock()
         self._node_states: dict[str, str] = {node: "OFFLINE" for node in tracked_nodes}
@@ -29,6 +30,14 @@ class CoreIoT_CUC:
         self._control_modes: dict[str, str] = {}
         self._manual_until: dict[str, float] = {}
         self._traffic = dataflow_traffic
+        self._ota_manager = ota_manager
+        self._dispatcher: Any = None
+        self._last_ota_node: str = ""
+        self._last_ota_state: str = "idle"
+        self._last_ota_cmd_id: str = ""
+        self._last_ota_total: int = 0
+        self._last_ota_sent_pct: float = -1.0
+        self._last_ota_sent_at: float = 0.0
 
         self.transformer = DataTransform()
         self.cloud = CloudCoreIoT(
@@ -42,9 +51,11 @@ class CoreIoT_CUC:
             transformer=self.transformer,
             command_manager=command_manager,
             dataflow_traffic=dataflow_traffic,
+            ota_manager=ota_manager,
             on_mode_changed=self._set_node_mode,
             on_device_ensure=self.ensure_device_connected,
             get_control_mode=self.get_control_mode,
+            on_rpc_executed=self._notify_rpc_executed,
         )
 
         self.cloud.set_message_callback(self.command_rpc.send_command_rpc)
@@ -132,8 +143,16 @@ class CoreIoT_CUC:
         mapped = self.transformer.wrap_gateway_telemetry(node_id, values)
         self.cloud.publish(TELEMETRY_TOPIC, mapped)
 
+    def _notify_rpc_executed(self, node_id: str, method: str, params: dict[str, Any]) -> None:
+        if self._dispatcher is not None:
+            self._dispatcher.dispatch(
+                "cloud_rpc_executed",
+                {"node_id": node_id, "method": method, "params": params},
+            )
+
     def attach_dispatcher(self, dispatcher: Any) -> None:
         """Đăng ký lắng nghe các sự kiện nội bộ trên Dispatcher."""
+        self._dispatcher = dispatcher
         dispatcher.register("telemetry_received", self.on_telemetry_received)
         dispatcher.register("ai_evaluated", self.on_ai_evaluated)
         dispatcher.register("node_status_changed", self.on_node_status_changed)
@@ -204,6 +223,99 @@ class CoreIoT_CUC:
 
     def on_command_ack_received(self, event: dict[str, Any]) -> None:
         self.command_rpc.handle_command_ack(event)
+        self.sync_ota_progress()
+
+    def sync_ota_progress(self, failed_commands: list[Any] | None = None) -> None:
+        """Đẩy tiến độ nạp OTA (ota_progress, ota_state, ota_chunk) lên CoreIoT theo node."""
+        if self._ota_manager is None:
+            return
+
+        state_raw = getattr(self._ota_manager, "state", "idle")
+        state_val = str(getattr(state_raw, "value", state_raw)).lower()
+        is_busy = bool(getattr(self._ota_manager, "is_busy", False))
+        target_node = str(getattr(self._ota_manager, "target_node_id", "") or "")
+        total = int(getattr(self._ota_manager, "total_chunks", 0) or 0)
+        idx = int(getattr(self._ota_manager, "current_chunk_idx", 0) or 0)
+        active_cmd_id = str(getattr(self._ota_manager, "active_command_id", "") or "")
+
+        failed_ids = {
+            str(
+                c.get("command_id", "")
+                if isinstance(c, dict)
+                else getattr(c, "command_id", "")
+            )
+            for c in (failed_commands or [])
+        }
+
+        if is_busy and target_node:
+            if state_val == "sending_begin":
+                pct = 0.0
+                ota_state = "STARTING"
+                chunk_label = f"0/{total}"
+            elif state_val == "sending_end":
+                pct = 100.0
+                ota_state = "UPDATING"
+                chunk_label = f"{total}/{total}"
+            else:
+                current = min(total, idx + 1) if total > 0 else 0
+                pct = round((current / total) * 100.0, 1) if total > 0 else 0.0
+                ota_state = "UPDATING"
+                chunk_label = f"{current}/{total}"
+
+            now = time.monotonic()
+            state_changed = state_val != self._last_ota_state or target_node != self._last_ota_node
+            pct_changed = pct != self._last_ota_sent_pct
+            pct_jumped = abs(pct - self._last_ota_sent_pct) >= 5.0
+            time_elapsed = (now - self._last_ota_sent_at) >= 1.0
+
+            self._last_ota_node = target_node
+            self._last_ota_state = state_val
+            self._last_ota_cmd_id = active_cmd_id
+            self._last_ota_total = total
+
+            if state_changed or (pct_changed and (pct_jumped or time_elapsed)):
+                self._last_ota_sent_pct = pct
+                self._last_ota_sent_at = now
+                self.ensure_device_connected(target_node)
+                mapped = self.transformer.wrap_gateway_telemetry(
+                    target_node,
+                    {
+                        "ota_progress": pct,
+                        "ota_state": ota_state,
+                        "ota_chunk": chunk_label,
+                    },
+                )
+                self.cloud.publish(TELEMETRY_TOPIC, mapped)
+            return
+
+        # Chuyển từ đang bận -> idle (hoàn tất hoặc thất bại)
+        if self._last_ota_state != "idle" and self._last_ota_node:
+            finished_node = self._last_ota_node
+            prev_state = self._last_ota_state
+            prev_cmd_id = self._last_ota_cmd_id
+            prev_total = self._last_ota_total
+
+            self._last_ota_node = ""
+            self._last_ota_state = "idle"
+            self._last_ota_cmd_id = ""
+            self._last_ota_total = 0
+            self._last_ota_sent_pct = -1.0
+
+            succeeded = (prev_state == "sending_end") and (prev_cmd_id not in failed_ids)
+            final_state = "COMPLETED" if succeeded else "FAILED"
+            final_pct = 100.0 if succeeded else 0.0
+            final_chunk = f"{prev_total}/{prev_total}" if succeeded else "0/0"
+
+            self.ensure_device_connected(finished_node)
+            mapped = self.transformer.wrap_gateway_telemetry(
+                finished_node,
+                {
+                    "ota_progress": final_pct,
+                    "ota_state": final_state,
+                    "ota_chunk": final_chunk,
+                },
+            )
+            self.cloud.publish(TELEMETRY_TOPIC, mapped)
 
     def process_manual_timers(self) -> None:
         """Kiểm tra hết hạn Manual để tự động trả quyền về AUTO và đồng bộ lên CoreIoT."""
@@ -229,3 +341,4 @@ class CoreIoT_CUC:
     def process_timeouts(self, failed_commands: list[Any]) -> None:
         self.command_rpc.handle_timeout(failed_commands)
         self.process_manual_timers()
+        self.sync_ota_progress(failed_commands)

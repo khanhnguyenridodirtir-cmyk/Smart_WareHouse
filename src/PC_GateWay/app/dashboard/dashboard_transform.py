@@ -193,6 +193,14 @@ class DashboardTransform:
             zone["online"] = is_online
             return {"type": "zone", "zone": self._clone_zone(zone)}
 
+    def update_fan_status(self, node_id: str, enabled: bool) -> Optional[dict[str, Any]]:
+        if not node_id or node_id.startswith("outdoor"):
+            return None
+        with self._lock:
+            zone = self._ensure_zone_locked(node_id)
+            zone["fan_status"] = bool(enabled)
+            return {"type": "zone", "zone": self._clone_zone(zone)}
+
     def sync_control_modes(self, dataflow_traffic: Any) -> list[dict[str, Any]]:
         """Đồng bộ trạng thái AUTO / MANUAL từ DataflowTraffic cho tất cả các kho."""
         updated: list[dict[str, Any]] = []

@@ -88,6 +88,10 @@ class DataTransform:
             if self._is_valid_humidity(air_hum):
                 values["air_humidity_pct"] = round(float(air_hum), 2)
 
+            air_quality = data.get("air_quality_ppm", data.get("air_quality"))
+            if isinstance(air_quality, (int, float)) and not isinstance(air_quality, bool) and float(air_quality) >= 0.0:
+                values["air_quality_ppm"] = round(float(air_quality), 1)
+
             if "fan_status" in data or "fan" in data:
                 raw_fan = data.get("fan_status", data.get("fan"))
                 values["fan_status"] = self._normalize_bool(raw_fan)
@@ -219,6 +223,40 @@ class DataTransform:
                 "params": {
                     "manual": manual,
                     "duration_s": max(0, duration_s) if manual else 0,
+                },
+            }
+
+        if method == "ota.start":
+            p = params if isinstance(params, dict) else {"firmware_source": str(params)}
+            target_node = str(p.get("target_node_id") or p.get("node_id") or node_id).strip()
+            firmware_source = str(
+                p.get("firmware_source")
+                or p.get("url")
+                or p.get("firmware_url")
+                or p.get("path")
+                or p.get("file_path")
+                or p.get("source")
+                or ""
+            ).strip().strip('"').strip("'").strip()
+            firmware_b64 = str(
+                p.get("firmware_b64")
+                or p.get("content_b64")
+                or p.get("data_b64")
+                or p.get("base64")
+                or ""
+            ).strip()
+            filename = str(p.get("filename") or "coreiot_ota.bin").strip()
+
+            return {
+                "is_gateway_rpc": is_gateway_rpc,
+                "request_id": request_id,
+                "node_id": target_node or node_id,
+                "method": "ota.start",
+                "params": {
+                    "target_node_id": target_node or node_id,
+                    "firmware_source": firmware_source,
+                    "firmware_b64": firmware_b64,
+                    "filename": filename,
                 },
             }
 

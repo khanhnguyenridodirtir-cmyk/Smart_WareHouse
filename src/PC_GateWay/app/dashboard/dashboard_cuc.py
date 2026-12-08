@@ -24,6 +24,7 @@ class Dashboard_CUC:
         port: int = 8000,
     ) -> None:
         self._health_monitor = health_monitor
+        self._traffic = dataflow_traffic
         self.transformer = DashboardTransform()
         self.command = DashboardCommand(
             command_manager=command_manager,
@@ -62,6 +63,7 @@ class Dashboard_CUC:
         dispatcher.register("ai_evaluated", self.on_ai_evaluated)
         dispatcher.register("node_status_changed", self.on_node_status_changed)
         dispatcher.register("command_ack_received", self.on_command_ack_received)
+        dispatcher.register("cloud_rpc_executed", self.on_cloud_rpc_executed)
 
     def on_telemetry_received(self, event: dict[str, Any]) -> None:
         telemetry = event.get("telemetry")
@@ -128,3 +130,39 @@ class Dashboard_CUC:
         updated_log = self.transformer.update_command_log_status(cmd_id, status.upper())
         if updated_log:
             self.server.broadcast_threadsafe({"event": "command_log", "data": updated_log})
+
+    def on_cloud_rpc_executed(self, event: dict[str, Any]) -> None:
+        node_id = str(event.get("node_id") or "").strip()
+        method = str(event.get("method") or "").strip()
+        params = event.get("params") or {}
+        if not node_id:
+            return
+
+        if method == "fan.set":
+            enabled = bool(params.get("enabled", False))
+            updated = self.transformer.update_fan_status(node_id, enabled)
+            if updated:
+                self.server.broadcast_threadsafe({"event": "telemetry_updated", "data": updated})
+            detail = f"{'BẬT' if enabled else 'TẮT'} quạt (từ CoreIoT)"
+        elif method == "mode.set":
+            manual = bool(params.get("manual", False))
+            dur = int(params.get("duration_s", 120 if manual else 0))
+            detail = f"Chuyển sang {'MANUAL ' + str(dur) + 's' if manual else 'AUTO'} (từ CoreIoT)"
+        elif method == "ota.start":
+            src = str(params.get("firmware_source") or "")
+            detail = f"Bắt đầu nạp OTA từ CoreIoT ({src})"
+        else:
+            return
+
+        modes = self.transformer.sync_control_modes(self._traffic)
+        if modes:
+            self.server.broadcast_threadsafe({"event": "modes_updated", "data": modes})
+
+        log_entry = self.transformer.append_command_log(
+            node_id=node_id,
+            action=method,
+            detail=detail,
+            source="CoreIoT",
+            status="SENT",
+        )
+        self.server.broadcast_threadsafe({"event": "command_log", "data": log_entry})

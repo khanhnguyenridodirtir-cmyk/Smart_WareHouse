@@ -89,19 +89,25 @@ class OTAManager:
         return self._send_begin()
 
     def _load_firmware(self, source: str) -> bytes:
-        if source.startswith(("http://", "https://")):
+        cleaned = str(source or "").strip().strip('"').strip("'").strip()
+        if cleaned.startswith(("http://", "https://")):
             self.download_dir.mkdir(parents=True, exist_ok=True)
-            filename = Path(source.split("?")[0]).name or "firmware_downloaded.bin"
+            filename = Path(cleaned.split("?")[0]).name or "firmware_downloaded.bin"
             local_path = self.download_dir / filename
 
-            logger.info("Downloading firmware from %s ...", source)
-            urllib.request.urlretrieve(source, local_path)
+            logger.info("Downloading firmware from %s ...", cleaned)
+            urllib.request.urlretrieve(cleaned, local_path)
             logger.info("Firmware downloaded to %s", local_path)
             return local_path.read_bytes()
 
-        path = Path(source)
+        path = Path(cleaned)
         if not path.is_file():
-            raise FileNotFoundError(f"Firmware file not found: {source}")
+            project_root = Path(__file__).resolve().parents[2]
+            alt_path = project_root / cleaned
+            if alt_path.is_file():
+                path = alt_path
+            else:
+                raise FileNotFoundError(f"Firmware file not found: {cleaned}")
         return path.read_bytes()
 
     def _send_begin(self) -> bool:
