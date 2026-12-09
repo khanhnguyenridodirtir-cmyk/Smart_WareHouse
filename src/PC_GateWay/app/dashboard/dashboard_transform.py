@@ -52,6 +52,7 @@ class DashboardTransform:
             self._zones[node_id] = {
                 "node_id": node_id,
                 "display_name": f"Kho {zone_index}",
+                "visible": True,
                 "online": False,
                 "temperature": None,
                 "temperature_object": None,
@@ -78,12 +79,22 @@ class DashboardTransform:
             self._history[node_id] = deque(maxlen=self._max_history_points)
         return self._zones[node_id]
 
-    def register_known_node(self, node_id: str) -> Optional[dict[str, Any]]:
+    def register_known_node(self, node_id: str, visible: bool = True) -> Optional[dict[str, Any]]:
         if not node_id or node_id.startswith("outdoor"):
             return None
         with self._lock:
             zone = self._ensure_zone_locked(node_id)
+            zone["visible"] = bool(visible)
             return self._clone_zone(zone)
+
+    def set_zone_visibility(self, node_id: str, visible: bool) -> Optional[dict[str, Any]]:
+        if not node_id or node_id.startswith("outdoor"):
+            return None
+        with self._lock:
+            if node_id not in self._zones:
+                return None
+            self._zones[node_id]["visible"] = bool(visible)
+            return self._clone_zone(self._zones[node_id])
 
     def remove_zone(self, node_id: str) -> bool:
         if not node_id or node_id.startswith("outdoor"):

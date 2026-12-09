@@ -20,11 +20,13 @@ class Dashboard_CUC:
         health_monitor: Any = None,
         serial_client: Any = None,
         cloud_cuc: Any = None,
+        database: Any = None,
         host: str = "127.0.0.1",
         port: int = 8000,
     ) -> None:
         self._health_monitor = health_monitor
         self._traffic = dataflow_traffic
+        db = database if database is not None else getattr(health_monitor, "database", None)
         self.transformer = DashboardTransform()
         self.command = DashboardCommand(
             command_manager=command_manager,
@@ -34,6 +36,7 @@ class Dashboard_CUC:
             ai_controller=ai_controller,
             health_monitor=health_monitor,
             cloud_cuc=cloud_cuc,
+            database=db,
         )
         self.server = DashboardServer(
             transformer=self.transformer,
@@ -46,10 +49,16 @@ class Dashboard_CUC:
             port=port,
         )
 
-        # Chỉ khởi tạo sẵn các kho đã khai báo trong HealthMonitor (nếu có)
+        # Khởi tạo sẵn các kho đã đăng ký từ DB (hoặc từ HealthMonitor.expected_nodes)
+        visibility_map: dict[str, bool] = {}
+        if db is not None and hasattr(db, "list_registered_nodes"):
+            for item in db.list_registered_nodes("grain"):
+                visibility_map[str(item["node_id"])] = bool(item.get("is_visible", True))
+
         if health_monitor is not None:
             for node_id in getattr(health_monitor, "expected_nodes", []):
-                self.transformer.register_known_node(str(node_id))
+                nid = str(node_id)
+                self.transformer.register_known_node(nid, visible=visibility_map.get(nid, True))
 
     def start(self) -> None:
         self.server.start()

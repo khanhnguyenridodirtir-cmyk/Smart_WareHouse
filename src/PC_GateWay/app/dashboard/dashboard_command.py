@@ -23,6 +23,7 @@ class DashboardCommand:
         ai_controller: Any = None,
         health_monitor: Any = None,
         cloud_cuc: Any = None,
+        database: Any = None,
     ) -> None:
         self._command_manager = command_manager
         self._traffic = dataflow_traffic
@@ -31,6 +32,7 @@ class DashboardCommand:
         self._ai_controller = ai_controller
         self._health_monitor = health_monitor
         self._cloud_cuc = cloud_cuc
+        self._database = database
 
     def control_fan(
         self, node_id: str, enabled: bool, duration_s: int = 120
@@ -218,11 +220,14 @@ class DashboardCommand:
                 "message": "Trạm ngoài trời dùng chung outdoor-01, chỉ đăng ký node kho (ví dụ: grain-02).",
             }
 
+        if self._database is not None and hasattr(self._database, "register_node"):
+            self._database.register_node(cleaned, node_type="grain", is_visible=True)
+
         added_to_health = True
         if self._health_monitor is not None:
             added_to_health = self._health_monitor.register_node(cleaned)
 
-        zone = self._transformer.register_known_node(cleaned)
+        zone = self._transformer.register_known_node(cleaned, visible=True)
         if not added_to_health:
             return {
                 "ok": True,
@@ -255,6 +260,9 @@ class DashboardCommand:
                 "message": "Không thể xóa trạm ngoài trời hoặc mã kho không hợp lệ.",
             }
 
+        if self._database is not None and hasattr(self._database, "unregister_node"):
+            self._database.unregister_node(cleaned)
+
         removed_health = False
         if self._health_monitor is not None:
             removed_health = self._health_monitor.unregister_node(cleaned)
@@ -278,4 +286,32 @@ class DashboardCommand:
             "node_id": cleaned,
             "log": log_entry,
             "message": f"Đã xóa kho {cleaned}.",
+        }
+
+    def set_node_visibility(self, node_id: str, visible: bool) -> dict[str, Any]:
+        """Bật/tắt hiển thị kho trên Local Dashboard và lưu trạng thái vào Database."""
+        cleaned = str(node_id or "").strip()
+        if not cleaned or cleaned.startswith("outdoor"):
+            return {"ok": False, "message": "Mã kho không hợp lệ."}
+
+        zone = self._transformer.set_zone_visibility(cleaned, bool(visible))
+        if zone is None:
+            return {"ok": False, "message": f"Không tìm thấy kho {cleaned}."}
+
+        if self._database is not None and hasattr(self._database, "set_node_visibility"):
+            self._database.set_node_visibility(cleaned, bool(visible))
+
+        action_label = "Hiện" if visible else "Ẩn"
+        log_entry = self._transformer.append_command_log(
+            node_id=cleaned,
+            action="node.visibility",
+            detail=f"{action_label} kho {cleaned} trên Local Dashboard",
+            source="Local Web",
+            status="APPLIED",
+        )
+        return {
+            "ok": True,
+            "zone": zone,
+            "log": log_entry,
+            "message": f"Đã {action_label.lower()} kho {cleaned}.",
         }

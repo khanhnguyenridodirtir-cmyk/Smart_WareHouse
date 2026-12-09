@@ -103,9 +103,11 @@ def setup():
     dispatcher = Dispatcher()
     hooks = HookManager()
 
+    registered_nodes = db.list_registered_nodes("grain")
+    expected_nodes = ["outdoor-01"] + [n["node_id"] for n in registered_nodes]
     health_monitor = HealthMonitor(
         database=db,
-        expected_nodes=["outdoor-01"],
+        expected_nodes=expected_nodes,
         offline_timeout_s=15,
         dispatcher=dispatcher,
     )
@@ -139,6 +141,7 @@ def setup():
         health_monitor=health_monitor,
         serial_client=serial_client,
         cloud_cuc=coreiot_cuc,
+        database=db,
         host="127.0.0.1",
         port=8000,
     )

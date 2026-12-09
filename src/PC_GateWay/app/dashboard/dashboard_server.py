@@ -34,6 +34,11 @@ class RegisterNodeRequest(BaseModel):
     node_id: str
 
 
+class NodeVisibilityRequest(BaseModel):
+    node_id: str
+    visible: bool
+
+
 class DashboardServer:
     """Web Server cục bộ (FastAPI + WebSocket) chạy nền cùng tiến trình PC Gateway."""
 
@@ -140,6 +145,20 @@ class DashboardServer:
                     {
                         "event": "zone_removed",
                         "data": {"node_id": res["node_id"]},
+                    }
+                )
+            if res.get("log"):
+                await self._broadcast_async({"event": "command_log", "data": res["log"]})
+            return JSONResponse(status_code=200 if res["ok"] else 400, content=res)
+
+        @app.post("/api/nodes/visibility")
+        async def post_node_visibility(req: NodeVisibilityRequest) -> JSONResponse:
+            res = self._command.set_node_visibility(req.node_id, req.visible)
+            if res.get("zone"):
+                await self._broadcast_async(
+                    {
+                        "event": "node_status_updated",
+                        "data": {"type": "zone", "zone": res["zone"]},
                     }
                 )
             if res.get("log"):

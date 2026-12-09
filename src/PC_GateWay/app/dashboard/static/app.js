@@ -70,8 +70,13 @@ function upsertZone(zone) {
     state.zoneOrder.push(zone.node_id);
   }
   state.zones[zone.node_id] = zone;
-  if (!state.selectedNodeId) {
+
+  const isVisible = zone.visible !== false;
+  if (!state.selectedNodeId && isVisible) {
     state.selectedNodeId = zone.node_id;
+  } else if (state.selectedNodeId === zone.node_id && !isVisible) {
+    const nextVisible = state.zoneOrder.find((id) => state.zones[id]?.visible !== false);
+    state.selectedNodeId = nextVisible || null;
   }
 }
 
@@ -106,9 +111,14 @@ function renderOutdoor() {
 
 function renderZoneStrip() {
   const container = document.getElementById("zone-strip");
-  document.getElementById("zone-count").textContent = state.zoneOrder.length;
+  const hiddenBar = document.getElementById("hidden-zones-bar");
+  const visibleIds = state.zoneOrder.filter((id) => state.zones[id]?.visible !== false);
+  const hiddenIds = state.zoneOrder.filter((id) => state.zones[id]?.visible === false);
 
-  container.innerHTML = state.zoneOrder
+  document.getElementById("zone-count").textContent =
+    hiddenIds.length > 0 ? `${visibleIds.length}/${state.zoneOrder.length}` : `${visibleIds.length}`;
+
+  container.innerHTML = visibleIds
     .map((nodeId) => {
       const z = state.zones[nodeId];
       const risk = (z.ai?.mold_risk_label || "SAFE").toLowerCase();
@@ -135,25 +145,46 @@ function renderZoneStrip() {
       `;
     })
     .join("");
+
+  if (hiddenBar) {
+    if (hiddenIds.length === 0) {
+      hiddenBar.style.display = "none";
+      hiddenBar.innerHTML = "";
+    } else {
+      hiddenBar.style.display = "flex";
+      hiddenBar.innerHTML =
+        `<strong style="color:#475569;">Kho đang ẩn:</strong>` +
+        hiddenIds
+          .map((id) => {
+            const z = state.zones[id];
+            return `
+              <span style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #cbd5e1; border-radius:6px; padding:4px 8px;">
+                <span>${z.display_name} (${id})</span>
+                <button class="btn btn-auto" style="padding:2px 8px; font-size:0.78rem;" onclick="toggleZoneVisibility('${id}', true)">Hiện</button>
+                <button class="btn btn-off" style="padding:2px 8px; font-size:0.78rem;" onclick="removeZoneById('${id}')">Xóa</button>
+              </span>
+            `;
+          })
+          .join("");
+    }
+  }
 }
 
 function renderFocusedZone() {
   const removeBtn = document.getElementById("btn-remove-zone");
+  const hideBtn = document.getElementById("btn-hide-zone");
+  const workspace = document.getElementById("focused-workspace");
+  const emptyBanner = document.getElementById("empty-zone-banner");
+
   const z = state.zones[state.selectedNodeId];
-  if (removeBtn) removeBtn.disabled = !z;
-  if (!z) {
-    document.getElementById("active-zone-title").textContent = "Chưa có kho nào được đăng ký";
-    const onlineBadge = document.getElementById("active-zone-online");
-    onlineBadge.textContent = "OFFLINE";
-    onlineBadge.className = "badge badge-offline";
-    document.getElementById("active-zone-sim").style.display = "none";
-    document.getElementById("active-zone-updated").textContent = "--:--:--";
-    document.getElementById("kpi-air-temp").textContent = "--.- °C";
-    document.getElementById("kpi-grain-temp").textContent = "--.- °C";
-    document.getElementById("kpi-humidity").textContent = "--.- %";
-    document.getElementById("kpi-air-quality").textContent = "-- ppm";
-    document.getElementById("fan-state-text").textContent = "ĐANG TẮT";
-    document.getElementById("fan-state-text").style.color = "#475569";
+  const hasVisibleZone = Boolean(z && z.visible !== false);
+
+  if (removeBtn) removeBtn.disabled = !hasVisibleZone;
+  if (hideBtn) hideBtn.disabled = !hasVisibleZone;
+  if (workspace) workspace.style.display = hasVisibleZone ? "block" : "none";
+  if (emptyBanner) emptyBanner.style.display = hasVisibleZone ? "none" : "block";
+
+  if (!hasVisibleZone) {
     return;
   }
 
@@ -369,6 +400,38 @@ async function registerWarehouseNode() {
   }
 }
 
+async function toggleSelectedZoneVisibility(visible) {
+  if (!state.selectedNodeId) return;
+  await toggleZoneVisibility(state.selectedNodeId, visible);
+}
+
+async function toggleZoneVisibility(nodeId, visible) {
+  const feedback = document.getElementById("register-node-feedback");
+  try {
+    const res = await fetch("/api/nodes/visibility", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: nodeId, visible: Boolean(visible) }),
+    });
+    const data = await res.json();
+    feedback.textContent = data.message || "";
+    feedback.style.color = data.ok ? "#15803d" : "#b91c1c";
+    if (data.ok && data.zone) {
+      upsertZone(data.zone);
+      if (visible) {
+        selectZone(nodeId);
+      } else {
+        renderZoneStrip();
+        renderFocusedZone();
+        if (state.selectedNodeId) loadChartHistory(state.selectedNodeId);
+      }
+    }
+  } catch (err) {
+    feedback.textContent = "Lỗi kết nối Local Server";
+    feedback.style.color = "#b91c1c";
+  }
+}
+
 async function removeSelectedZone() {
   const feedback = document.getElementById("register-node-feedback");
   const nodeId = state.selectedNodeId;
@@ -377,6 +440,11 @@ async function removeSelectedZone() {
     feedback.style.color = "#b45309";
     return;
   }
+  await removeZoneById(nodeId);
+}
+
+async function removeZoneById(nodeId) {
+  const feedback = document.getElementById("register-node-feedback");
   try {
     const res = await fetch("/api/nodes/remove", {
       method: "POST",
@@ -399,7 +467,8 @@ function removeZoneLocal(nodeId) {
   delete state.zones[nodeId];
   state.zoneOrder = state.zoneOrder.filter((id) => id !== nodeId);
   if (state.selectedNodeId === nodeId) {
-    state.selectedNodeId = state.zoneOrder[0] || null;
+    const nextVisible = state.zoneOrder.find((id) => state.zones[id]?.visible !== false);
+    state.selectedNodeId = nextVisible || null;
   }
   syncOtaNodeDropdown();
   renderZoneStrip();
