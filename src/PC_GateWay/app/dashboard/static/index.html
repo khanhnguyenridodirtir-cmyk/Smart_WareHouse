@@ -48,14 +48,21 @@
       <h2 style="margin: 0; font-size: 1rem; text-transform: uppercase; color: #334155;">
         Danh sách khu kho (<span id="zone-count">0</span> kho) — Bấm vào kho để xem chi tiết
       </h2>
-      <div style="display: flex; align-items: center; gap: 8px;">
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         <input id="new-node-id" type="text" placeholder="VD: grain-01" style="padding: 6px 10px; border-radius: 6px; border: 1.5px solid #cbd5e1; font-size: 0.85rem; width: 150px;" />
         <button class="btn btn-auto" style="padding: 6px 12px; font-size: 0.85rem;" onclick="registerWarehouseNode()">+ Thêm kho</button>
+        <button id="btn-hide-zone" class="btn" style="padding: 6px 12px; font-size: 0.85rem; background: #e2e8f0; color: #334155;" onclick="toggleSelectedZoneVisibility(false)" disabled>Ẩn kho đang chọn</button>
         <button id="btn-remove-zone" class="btn btn-off" style="padding: 6px 12px; font-size: 0.85rem;" onclick="removeSelectedZone()" disabled>Xóa kho đang chọn</button>
         <span id="register-node-feedback" style="font-size: 0.82rem; font-weight: 600;"></span>
       </div>
     </div>
     <section id="zone-strip" class="zone-strip"></section>
+    <div id="hidden-zones-bar" style="display: none; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; padding: 10px 12px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; font-size: 0.85rem;"></div>
+
+    <div id="empty-zone-banner" class="card" style="display: none; text-align: center; padding: 28px 16px; margin-bottom: 18px; color: #475569;">
+      <div style="font-size: 1.05rem; font-weight: 700; color: #0f172a; margin-bottom: 6px;">Chưa có kho nào đang hiển thị</div>
+      <div>Hãy nhập mã kho (VD: <strong>grain-01</strong>) và bấm <strong>+ Thêm kho</strong>, hoặc bấm <strong>Hiện</strong> ở danh sách kho đang ẩn phía trên.</div>
+    </div>
 
     <!-- KHU VỰC LÀM VIỆC CHI TIẾT CỦA KHO ĐANG CHỌN -->
     <section id="focused-workspace">
