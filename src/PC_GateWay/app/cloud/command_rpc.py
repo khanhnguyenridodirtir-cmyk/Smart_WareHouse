@@ -240,7 +240,11 @@ class CommandRPC:
 
         self._publish_rpc_ack(parsed, success=True)
         if self._on_rpc_executed:
-            self._on_rpc_executed(node_id, "ota.start", {"firmware_source": firmware_source})
+            self._on_rpc_executed(
+                node_id,
+                "ota.start",
+                {"firmware_source": firmware_source, "rpc_source_node": parsed["node_id"]},
+            )
 
         logger.info(
             "[CommandRPC] Đã kích hoạt OTA cho %s từ CoreIoT (source=%s, request_id=%s)",

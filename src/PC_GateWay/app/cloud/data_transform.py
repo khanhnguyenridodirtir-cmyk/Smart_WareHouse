@@ -253,7 +253,7 @@ class DataTransform:
             return {
                 "is_gateway_rpc": is_gateway_rpc,
                 "request_id": request_id,
-                "node_id": target_node or node_id,
+                "node_id": node_id,
                 "method": "ota.start",
                 "params": {
                     "target_node_id": target_node or node_id,

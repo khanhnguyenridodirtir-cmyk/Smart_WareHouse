@@ -307,6 +307,26 @@ class TestCoreIoTGateway(unittest.TestCase):
             {"device": "grain-01", "id": 99, "data": {"ok": True}},
         )
 
+        # Case 2: OTA for outdoor-01 triggered from Selected Grain Node (grain-01)
+        ota_mgr.start_ota.reset_mock()
+        cuc.cloud.publish.reset_mock()
+        cuc.command_rpc.send_command_rpc(
+            GATEWAY_RPC_TOPIC,
+            {
+                "device": "grain-01",
+                "data": {
+                    "id": 100,
+                    "method": "ota.start",
+                    "params": {"node_id": "outdoor-01", "firmware_source": "data/firmware/firmware.bin"},
+                },
+            },
+        )
+        ota_mgr.start_ota.assert_called_once_with("outdoor-01", "data/firmware/firmware.bin")
+        cuc.cloud.publish.assert_any_call(
+            GATEWAY_RPC_TOPIC,
+            {"device": "grain-01", "id": 100, "data": {"ok": True}},
+        )
+
     def test_ota_progress_telemetry_sync(self):
         cmd_mgr = MagicMock()
         traffic = DataflowTraffic(default_manual_hold_s=120)
