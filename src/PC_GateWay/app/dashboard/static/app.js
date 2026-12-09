@@ -516,13 +516,14 @@ function connectWebSocket() {
         state.outdoor = msg.data.outdoor;
         renderOutdoor();
       } else if (msg.data.type === "zone") {
+        const prevSelected = state.selectedNodeId;
         const isNew = !state.zones[msg.data.zone.node_id];
         upsertZone(msg.data.zone);
         if (isNew) syncOtaNodeDropdown();
         renderZoneStrip();
-        if (msg.data.zone.node_id === state.selectedNodeId) {
+        if (msg.data.zone.node_id === state.selectedNodeId || prevSelected !== state.selectedNodeId) {
           renderFocusedZone();
-          loadChartHistory(state.selectedNodeId);
+          if (state.selectedNodeId) loadChartHistory(state.selectedNodeId);
         }
       }
     } else if (msg.event === "ai_updated") {
