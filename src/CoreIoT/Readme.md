@@ -95,15 +95,15 @@ File Dashboard: `exports/dashboards/smart_grain_warehouse.json`
 ![Telemetry của pc-gateway-01](screenshots/dashboard/Telemetry%20của%20pc-gateway-01.jpg)
 
 ### Giao diện Dashboard Smart Grain Warehouse (`screenshots/dashboard/`)
-![Dashboard 1](screenshots/dashboard/Dashboard1.jpg)
-![Dashboard 2](screenshots/dashboard/Dashboard2.jpg)
-![Dashboard 3](screenshots/dashboard/Dashboard3.jpg)
+![Dashboard 1](screenshots/dashboard/dashboard1.jpg)
+![Dashboard 2](screenshots/dashboard/dashboard2.jpg)
+![Dashboard 3](screenshots/dashboard/dashboard3.jpg)
 
 ### Kiểm thử điều khiển quạt qua RPC (`screenshots/dashboard/`)
 ![Test open Fan](screenshots/dashboard/Test%20open%20Fan.jpg)
 
 ### Sơ đồ Rule Chain (`screenshots/rulechain/`)
-![Sơ đồ Rule Chain](screenshots/rulechain/Sơ%20đồ.jpg)
+![Sơ đồ Rule Chain](screenshots/rulechain/S%C6%A1%20%C4%91%E1%BB%93%20rulechain.jpg)
 
 ### Cảnh báo & Thông báo (`screenshots/notifications/`)
 ![Alarm](screenshots/notifications/Alarm.jpg)
