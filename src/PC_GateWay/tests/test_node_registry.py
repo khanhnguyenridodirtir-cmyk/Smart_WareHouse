@@ -36,6 +36,26 @@ def _load_dashboard_modules():
 
 
 class TestNodeRegistryPersistence(unittest.TestCase):
+    def test_dashboard_ignores_events_from_unregistered_nodes(self):
+        mod_tf, _ = _load_dashboard_modules()
+        from app.dashboard.dashboard_cuc import Dashboard_CUC
+
+        health = MagicMock()
+        health.expected_nodes = ["outdoor-01", "grain-01"]
+        transformer = mod_tf.DashboardTransform()
+        dashboard = Dashboard_CUC.__new__(Dashboard_CUC)
+        dashboard._health_monitor = health
+        dashboard.transformer = transformer
+        dashboard.server = MagicMock()
+
+        dashboard.on_ai_evaluated({"result": {"node_id": "grain-02"}})
+        dashboard.on_node_status_changed(
+            {"node": {"node_id": "grain-02", "online": True}}
+        )
+
+        self.assertNotIn("grain-02", transformer._zones)
+        dashboard.server.broadcast_threadsafe.assert_not_called()
+
     def test_register_visibility_and_unregister_persist_in_sqlite(self):
         mod_tf, mod_cmd = _load_dashboard_modules()
 
