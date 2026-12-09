@@ -131,6 +131,14 @@ class DashboardCommand:
 
         payload = overrides if enabled else None
         result = self._ai_controller.set_simulation(node_id, payload)
+        if self._cloud_cuc is not None:
+            sync_data = (
+                dict(overrides)
+                if (enabled and overrides)
+                else (self._ai_controller.cache.get_grain_state(node_id) or {})
+            )
+            if sync_data:
+                self._cloud_cuc.on_telemetry_received({"node_id": node_id, "data": sync_data})
         detail = (
             f"Bật giả lập (T={overrides.get('temperature')}°C, RH={overrides.get('humidity')}%)"
             if (enabled and overrides)

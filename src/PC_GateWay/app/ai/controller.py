@@ -85,11 +85,11 @@ class AIController:
         # Lớp bảo vệ vật lý (Safety Guard) bắt lỗi quá nhiệt ngoài vùng huấn luyện của model
 
         overheat_note = ""
-        if temp_air >= 50.0 or temp_obj >= 50.0:
+        if temp_air >= 40.0 or temp_obj >= 40.0:
             risk_level = max(risk_level, 2)
             ssl_days = min(ssl_days, 3.0)
             overheat_note = f"QUÁ NHIỆT nghiêm trọng ({temp_air}°C / hạt {temp_obj}°C)! "
-        elif temp_air >= 42.0 or temp_obj >= 45.0:
+        elif temp_air > 35.0 or temp_obj > 35.0:
             risk_level = max(risk_level, 1)
             ssl_days = min(ssl_days, 14.0)
             overheat_note = f"Cảnh báo nhiệt độ cao ({temp_air}°C / hạt {temp_obj}°C). "
@@ -145,8 +145,8 @@ class AIController:
         temp_obj: float = 30.0,
         temp_out: Optional[float] = None,
     ) -> tuple[bool, str]:
-        is_overheat = temp_air >= 45.0 or temp_obj >= 45.0
-        is_critical_heat = temp_air >= 50.0 or temp_obj >= 50.0
+        is_overheat = temp_air >= 38.0 or temp_obj >= 38.0
+        is_critical_heat = temp_air >= 40.0 or temp_obj >= 40.0
 
         # Ưu tiên xả nhiệt khẩn cấp khi kho quá nóng (vượt qua khóa độ ẩm)
         if is_overheat:

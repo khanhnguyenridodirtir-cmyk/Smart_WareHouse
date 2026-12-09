@@ -99,12 +99,17 @@ class CommandRPC:
         params = parsed["params"]
         request_id = parsed["request_id"]
         duration_s = int(params.get("duration_s", 0))
+        has_duration = bool(params.get("has_duration", False))
 
-        # 1. Đăng ký giữ quyền thủ công với trọng tài DataflowTraffic
-        hold_s = duration_s if duration_s > 0 else 120
-        self._traffic.request_manual_override(node_id, duration_s=duration_s)
-        if self._on_mode_changed:
-            self._on_mode_changed(node_id, "MANUAL", time.time() + hold_s)
+        # 1. Giữ nguyên thời gian MANUAL nếu đã chọn sẵn (trừ khi gửi kèm duration_s mới khi đang AUTO)
+        existing_rem = int(round(self._traffic.get_remaining_seconds(node_id)))
+        if existing_rem > 0 and not has_duration:
+            hold_s = existing_rem
+        else:
+            hold_s = duration_s if duration_s > 0 else 120
+            self._traffic.request_manual_override(node_id, duration_s=duration_s)
+            if self._on_mode_changed:
+                self._on_mode_changed(node_id, "MANUAL", time.time() + hold_s)
 
         # 2. Gửi lệnh bật/tắt quạt xuống đúng node qua Serial/ESP-NOW
         cmd = self._command_manager.send_command(
@@ -112,7 +117,7 @@ class CommandRPC:
             action="fan.set",
             parameters={
                 "enabled": params["enabled"],
-                "duration_s": duration_s,
+                "duration_s": hold_s if params["enabled"] else 0,
                 "reason": "CoreIoT RPC manual control",
             },
         )
@@ -134,7 +139,7 @@ class CommandRPC:
             }
 
         # Phản hồi xác nhận ngay để giao diện CoreIoT không bị Request timeout
-        extra_values: dict[str, Any] = {}
+        extra_values: dict[str, Any] = {"manual_remaining_s": hold_s}
         if self._get_control_mode:
             extra_values["control_mode"] = self._get_control_mode(node_id)
         self._publish_rpc_ack(parsed, success=True, extra_values=extra_values)
@@ -174,7 +179,10 @@ class CommandRPC:
         self._publish_rpc_ack(
             parsed,
             success=True,
-            extra_values={"control_mode": new_mode},
+            extra_values={
+                "control_mode": new_mode,
+                "manual_remaining_s": duration_s if manual else 0,
+            },
         )
 
         if self._on_rpc_executed:

@@ -185,8 +185,10 @@ class DataTransform:
             return None
 
         if method == "fan.set":
+            has_duration = False
             if isinstance(params, dict):
                 enabled = self._normalize_bool(params.get("enabled", False))
+                has_duration = "duration_s" in params and params.get("duration_s") is not None
                 default_dur = 120 if enabled else 0
                 raw_dur = params.get("duration_s", default_dur)
                 duration_s = int(raw_dur) if raw_dur is not None else default_dur
@@ -202,6 +204,7 @@ class DataTransform:
                 "params": {
                     "enabled": enabled,
                     "duration_s": max(0, duration_s),
+                    "has_duration": has_duration,
                 },
             }
 

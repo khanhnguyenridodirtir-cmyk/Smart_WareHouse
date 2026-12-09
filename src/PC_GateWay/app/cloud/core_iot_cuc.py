@@ -23,14 +23,17 @@ class CoreIoT_CUC:
         port: int = -1,
         tracked_nodes: Iterable[str] = ("grain-01", "outdoor-01"),
         ota_manager: Any = None,
+        ai_controller: Any = None,
     ) -> None:
         self._lock = threading.Lock()
         self._node_states: dict[str, str] = {node: "OFFLINE" for node in tracked_nodes}
         self._declared_devices: set[str] = set()
         self._control_modes: dict[str, str] = {}
         self._manual_until: dict[str, float] = {}
+        self._latest_grain_values: dict[str, dict[str, Any]] = {}
         self._traffic = dataflow_traffic
         self._ota_manager = ota_manager
+        self._ai_controller = ai_controller
         self._dispatcher: Any = None
         self._last_ota_node: str = ""
         self._last_ota_state: str = "idle"
@@ -107,12 +110,24 @@ class CoreIoT_CUC:
             self._control_modes[node_id] = mode
             if mode == "MANUAL" and manual_until > 0:
                 self._manual_until[node_id] = manual_until
+                rem_s = max(0, int(round(manual_until - time.time())))
             else:
                 self._manual_until.pop(node_id, None)
+                rem_s = 0
+            if node_id in self._latest_grain_values:
+                self._latest_grain_values[node_id]["control_mode"] = mode
+                self._latest_grain_values[node_id]["manual_remaining_s"] = rem_s
 
     def get_control_mode(self, node_id: str) -> str:
         with self._lock:
             return self._control_modes.get(node_id, "AUTO")
+
+    def get_manual_remaining_seconds(self, node_id: str) -> int:
+        with self._lock:
+            if self._control_modes.get(node_id) != "MANUAL":
+                return 0
+            until = self._manual_until.get(node_id, 0.0)
+            return max(0, int(round(until - time.time())))
 
     def sync_local_control(
         self,
@@ -129,14 +144,19 @@ class CoreIoT_CUC:
         if mode == "MANUAL":
             hold_s = duration_s if duration_s > 0 else 120
             manual_until = time.time() + hold_s
+            remaining_s = int(hold_s)
         else:
             mode = "AUTO"
             manual_until = 0.0
+            remaining_s = 0
 
         self._set_node_mode(node_id, mode, manual_until)
         self.ensure_device_connected(node_id)
 
-        values: dict[str, Any] = {"control_mode": mode}
+        values: dict[str, Any] = {
+            "control_mode": mode,
+            "manual_remaining_s": remaining_s,
+        }
         if fan_status is not None:
             values["fan_status"] = bool(fan_status)
 
@@ -170,18 +190,44 @@ class CoreIoT_CUC:
         if not node_id or not payload:
             return
 
+        if (
+            node_id.startswith("grain")
+            and self._ai_controller is not None
+            and hasattr(self._ai_controller, "cache")
+            and self._ai_controller.cache.is_simulated(node_id)
+        ):
+            sim_state = self._ai_controller.cache.get_grain_state(node_id)
+            if sim_state:
+                payload = {**payload, **sim_state}
+
         self.ensure_device_connected(node_id)
 
         extra_values: dict[str, Any] = {}
         with self._lock:
             self._node_states[node_id] = "ONLINE"
             if node_id.startswith("grain"):
+                mode = self._control_modes.get(node_id, "AUTO")
+                until = self._manual_until.get(node_id, 0.0)
+                rem_s = max(0, int(round(until - time.time()))) if mode == "MANUAL" else 0
                 extra_values["node_status"] = "ONLINE"
-                extra_values["control_mode"] = self._control_modes.get(node_id, "AUTO")
+                extra_values["control_mode"] = mode
+                extra_values["manual_remaining_s"] = rem_s
+            elif node_id.startswith("outdoor"):
+                extra_values["node_status"] = "ONLINE"
 
-        mapped = self.transformer.map_telemetry(node_id, payload, extra_values=extra_values)
-        if mapped:
-            self.cloud.publish(TELEMETRY_TOPIC, mapped)
+        values = self.transformer.map_telemetry_values(node_id, payload)
+        values.update(extra_values)
+        if not values:
+            return
+
+        if node_id.startswith("grain"):
+            with self._lock:
+                merged = self._latest_grain_values.setdefault(node_id, {})
+                merged.update(values)
+                values = dict(merged)
+
+        mapped = self.transformer.wrap_gateway_telemetry(node_id, values)
+        self.cloud.publish(TELEMETRY_TOPIC, mapped)
 
     def on_ai_evaluated(self, event: dict[str, Any]) -> None:
         result = event.get("result")
@@ -194,7 +240,14 @@ class CoreIoT_CUC:
             return
 
         self.ensure_device_connected(node_id)
-        mapped = self.transformer.wrap_gateway_telemetry(node_id, ai_values)
+        if node_id.startswith("grain"):
+            with self._lock:
+                merged = self._latest_grain_values.setdefault(node_id, {})
+                merged.update(ai_values)
+                out_values = dict(merged)
+        else:
+            out_values = ai_values
+        mapped = self.transformer.wrap_gateway_telemetry(node_id, out_values)
         self.cloud.publish(TELEMETRY_TOPIC, mapped)
 
     def on_node_status_changed(self, event: dict[str, Any]) -> None:
@@ -215,10 +268,17 @@ class CoreIoT_CUC:
         with self._lock:
             self._node_states[node_id] = status
 
-        if node_id.startswith("grain"):
+        if node_id.startswith(("grain", "outdoor")):
             self.ensure_device_connected(node_id)
             values = self.transformer.map_node_status(status)
-            mapped = self.transformer.wrap_gateway_telemetry(node_id, values)
+            if node_id.startswith("grain"):
+                with self._lock:
+                    merged = self._latest_grain_values.setdefault(node_id, {})
+                    merged.update(values)
+                    out_values = dict(merged)
+            else:
+                out_values = values
+            mapped = self.transformer.wrap_gateway_telemetry(node_id, out_values)
             self.cloud.publish(TELEMETRY_TOPIC, mapped)
 
     def on_command_ack_received(self, event: dict[str, Any]) -> None:
@@ -333,7 +393,7 @@ class CoreIoT_CUC:
             self._traffic.clear_manual_override(node_id)
             self.ensure_device_connected(node_id)
             mapped = self.transformer.wrap_gateway_telemetry(
-                node_id, {"control_mode": "AUTO"}
+                node_id, {"control_mode": "AUTO", "manual_remaining_s": 0}
             )
             self.cloud.publish(TELEMETRY_TOPIC, mapped)
             logger.info("[CoreIoT_CUC] Hết thời gian MANUAL của %s -> Tự động chuyển về AUTO", node_id)

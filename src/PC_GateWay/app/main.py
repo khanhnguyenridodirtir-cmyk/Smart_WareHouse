@@ -130,6 +130,7 @@ def setup():
     command_manager=command_manager,
     dataflow_traffic=dataflow_traffic,
     ota_manager=ota_manager,
+    ai_controller=ai_controller,
 )
     coreiot_cuc.attach_dispatcher(dispatcher)
     coreiot_cuc.start()

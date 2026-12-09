@@ -76,6 +76,28 @@ class TestCoreIoTGateway(unittest.TestCase):
             },
         )
 
+    def test_outdoor_node_status_sync_to_coreiot(self):
+        cmd_mgr = MagicMock()
+        traffic = DataflowTraffic(default_manual_hold_s=120)
+        cuc = CoreIoT_CUC(
+            access_token="dummy-token",
+            command_manager=cmd_mgr,
+            dataflow_traffic=traffic,
+        )
+        cuc.cloud = MagicMock()
+        cuc.cloud.is_connected.return_value = True
+        cuc.cloud.publish.return_value = True
+
+        cuc.on_node_status_changed({"node_id": "outdoor-01", "status": "OFFLINE"})
+        sent = [
+            call.args[1]
+            for call in cuc.cloud.publish.call_args_list
+            if call.args[0] == TELEMETRY_TOPIC
+        ]
+        self.assertTrue(
+            any(p.get("outdoor-01", [{}])[0].get("values") == {"node_status": "OFFLINE"} for p in sent)
+        )
+
     def test_ai_result_mapping_levels(self):
         tf = DataTransform()
         self.assertEqual(
@@ -138,17 +160,18 @@ class TestCoreIoTGateway(unittest.TestCase):
             {"device": "grain-02", "id": 42, "data": {"ok": True}},
         )
 
-        # 3. fan.set -> sends command to grain-02 & replies ACK
+        # 3. fan.set without duration_s -> preserves existing 1500s MANUAL timer
         cuc.cloud.publish.reset_mock()
         cuc.command_rpc.send_command_rpc(
             GATEWAY_RPC_TOPIC,
             {
                 "device": "grain-02",
-                "data": {"id": 43, "method": "fan.set", "params": {"enabled": True, "duration_s": 3600}},
+                "data": {"id": 43, "method": "fan.set", "params": {"enabled": True}},
             },
         )
         cmd_mgr.send_command.assert_called_once()
         self.assertEqual(cmd_mgr.send_command.call_args.kwargs["target_node_id"], "grain-02")
+        self.assertGreaterEqual(cuc.get_manual_remaining_seconds("grain-02"), 1495)
         cuc.cloud.publish.assert_any_call(
             GATEWAY_RPC_TOPIC,
             {"device": "grain-02", "id": 43, "data": {"ok": True}},
@@ -166,7 +189,11 @@ class TestCoreIoTGateway(unittest.TestCase):
             if call.args[0] == TELEMETRY_TOPIC
         ]
         self.assertTrue(
-            any(p["grain-02"][0]["values"].get("control_mode") == "AUTO" for p in published_auto)
+            any(
+                p["grain-02"][0]["values"].get("control_mode") == "AUTO"
+                and p["grain-02"][0]["values"].get("manual_remaining_s") == 0
+                for p in published_auto
+            )
         )
 
     def test_local_dashboard_syncs_to_coreiot(self):
@@ -223,7 +250,8 @@ class TestCoreIoTGateway(unittest.TestCase):
         ]
         self.assertTrue(
             any(
-                p["grain-01"][0]["values"] == {"control_mode": "MANUAL", "fan_status": True}
+                p["grain-01"][0]["values"]
+                == {"control_mode": "MANUAL", "manual_remaining_s": 300, "fan_status": True}
                 for p in published_manual
             )
         )
@@ -238,7 +266,10 @@ class TestCoreIoTGateway(unittest.TestCase):
             if call.args[0] == TELEMETRY_TOPIC
         ]
         self.assertTrue(
-            any(p["grain-01"][0]["values"] == {"control_mode": "AUTO"} for p in published_auto)
+            any(
+                p["grain-01"][0]["values"] == {"control_mode": "AUTO", "manual_remaining_s": 0}
+                for p in published_auto
+            )
         )
 
     def test_ota_start_rpc_from_coreiot(self):
