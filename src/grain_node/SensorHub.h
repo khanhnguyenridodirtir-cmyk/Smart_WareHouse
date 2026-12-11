@@ -33,12 +33,12 @@ private:
   }
 
   static float estimateAirQualityPpm(uint16_t adcRaw) {
-    constexpr int   CLEAN_ADC = 400;     // Mốc ADC không khí phòng bình thường
-    constexpr float BASE_PPM  = 420.0f;  // Mốc PPM chuẩn tương ứng
-    constexpr float SCALE     = 3.0f;    // Độ nhạy: mỗi đơn vị ADC tăng ~3.0 ppm
+    constexpr int   CLEAN_ADC = 1010;    // Mốc ADC không khí phòng hiện tại (~2256 ppm cũ => adcRaw ~ 1012)
+    constexpr float BASE_PPM  = 420.0f;  // Mốc PPM chuẩn quốc tế (CO2 không khí sạch)
+    constexpr float SCALE     = 2.0f;    // Độ nhạy vừa phải để ổn định ở nền và lên WARNING/DANGER khi có khí
 
     if (adcRaw <= CLEAN_ADC) {
-      float ppm = BASE_PPM - (CLEAN_ADC - static_cast<int>(adcRaw)) * 0.2f;
+      float ppm = BASE_PPM - (CLEAN_ADC - static_cast<int>(adcRaw)) * 0.1f;
       return (ppm < 380.0f) ? 380.0f : ppm;
     }
 

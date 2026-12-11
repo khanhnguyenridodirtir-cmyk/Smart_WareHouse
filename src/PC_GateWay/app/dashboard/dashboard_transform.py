@@ -242,6 +242,10 @@ class DashboardTransform:
                 "current_chunk": 0,
                 "total_chunks": 0,
                 "percent": 0.0,
+                "last_result": None,
+                "last_target_node_id": None,
+                "last_message": "",
+                "last_total_chunks": 0,
             }
 
         state_val = getattr(ota_manager.state, "value", str(ota_manager.state))
@@ -269,6 +273,10 @@ class DashboardTransform:
             "current_chunk": current_display,
             "total_chunks": total,
             "percent": percent,
+            "last_result": getattr(ota_manager, "last_result", None),
+            "last_target_node_id": getattr(ota_manager, "last_target_node_id", None),
+            "last_message": getattr(ota_manager, "last_message", ""),
+            "last_total_chunks": int(getattr(ota_manager, "last_total_chunks", 0) or 0),
         }
 
     def append_command_log(

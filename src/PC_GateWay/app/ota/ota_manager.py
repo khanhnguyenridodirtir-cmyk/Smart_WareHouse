@@ -41,6 +41,10 @@ class OTAManager:
         self.total_chunks: int = 0
         self.current_chunk_idx: int = 0
         self.active_command_id: Optional[str] = None
+        self.last_result: Optional[str] = None
+        self.last_target_node_id: Optional[str] = None
+        self.last_message: str = ""
+        self.last_total_chunks: int = 0
 
     @property
     def is_busy(self) -> bool:
@@ -77,6 +81,10 @@ class OTAManager:
         self.md5_hash = hashlib.md5(data).hexdigest()
         self.total_chunks = math.ceil(len(data) / self.chunk_size)
         self.current_chunk_idx = 0
+        self.last_result = None
+        self.last_target_node_id = target_node_id
+        self.last_message = ""
+        self.last_total_chunks = self.total_chunks
 
         logger.info(
             "Starting OTA for %s: size=%d bytes, chunks=%d, md5=%s",
@@ -125,6 +133,7 @@ class OTAManager:
         )
     #B2 : Nếu cmd=Null nghĩa là tạo lệnh - gửi lệnh thất bại
         if cmd is None:
+            self._finish_result("failed", "Failed to send ota.begin")
             self._reset()
             return False
     #B3  : Chuyển trạng thái thành bắt đầu gửi
@@ -152,6 +161,7 @@ class OTAManager:
     #B3  : Xác thực xem có tạo lệnh gửi được không
         if cmd is None:
             logger.error("Failed to send OTA chunk %d/%d", self.current_chunk_idx + 1, self.total_chunks)
+            self._finish_result("failed", f"Failed to send chunk {self.current_chunk_idx + 1}/{self.total_chunks}")
             self._reset()
             return False
     #B4  : Chuyển trạng thái là đang gửi
@@ -183,6 +193,7 @@ class OTAManager:
         )
     #B2  : Xác thực việt tạo lệnh
         if cmd is None:
+            self._finish_result("failed", "Failed to send ota.end")
             self._reset()
             return False
     #B3 :  Chỉnh chế độ và thoát
@@ -199,12 +210,14 @@ class OTAManager:
             return
 
         if ack.status != ResponseStatus.ACKNOWLEDGED:
+            err_msg = ack.message or "Node rejected OTA packet"
             logger.error(
                 "OTA aborted on %s at state=%s: %s",
                 self.target_node_id,
                 self.state.value,
-                ack.message or "Node rejected OTA packet",
+                err_msg,
             )
+            self._finish_result("failed", err_msg)
             self._reset()
             return
 
@@ -224,6 +237,7 @@ class OTAManager:
                 "OTA COMPLETED successfully on %s! Node is rebooting.",
                 self.target_node_id,
             )
+            self._finish_result("completed", ack.message or "MD5 matched, rebooting")
             self._reset()
 
     def on_commands_failed(self, failed_commands: list[Command]) -> None:
@@ -240,8 +254,15 @@ class OTAManager:
                     self.target_node_id,
                     cmd.command_id,
                 )
+                self._finish_result("failed", "Timed out after retries")
                 self._reset()
                 break
+
+    def _finish_result(self, result: str, message: str) -> None:
+        self.last_result = result
+        self.last_target_node_id = self.target_node_id
+        self.last_message = message
+        self.last_total_chunks = self.total_chunks
 
     def _reset(self) -> None:
         self.state = OTAState.IDLE

@@ -37,6 +37,7 @@ class AIController:
         self.predictor = MoldPredictor()
         self.latest_results: dict[str, AIResult] = {}
         self._last_fan_cmd_time: dict[str, float] = {}
+        self._last_alert_level: Optional[str] = None
         self._dataflow_traffic=dataflow_traffic
 
     def set_simulation(self, node_id: str, override_data: Optional[dict[str, Any]]) -> Optional[AIResult]:
@@ -130,6 +131,7 @@ class AIController:
         self.latest_results[node_id] = result
 
         self._apply_fan_control(node_id, fan_rec, fan_is_on, reason)
+        self._sync_gateway_alert()
 
         if self.dispatcher is not None:
             self.dispatcher.dispatch("ai_evaluated", {"result": result})
@@ -192,3 +194,22 @@ class AIController:
         )
         if cmd is not None:
             self._last_fan_cmd_time[node_id] = now
+
+    def _sync_gateway_alert(self) -> None:
+        """Đồng bộ mức cảnh báo cao nhất của các kho xuống đèn/còi AlertIndicator trên EspNow_node."""
+        if not self.latest_results or self.command_manager is None:
+            return
+        max_level = max(r.mold_risk_level for r in self.latest_results.values())
+        level_map = {0: "safe", 1: "warning", 2: "danger"}
+        level_str = level_map.get(max_level, "safe")
+        if level_str == self._last_alert_level:
+            return
+
+        cmd = self.command_manager.send_command(
+            target_node_id="gw-01",
+            action="alert.set",
+            parameters={"level": level_str},
+            source="ai_alert",
+        )
+        if cmd is not None:
+            self._last_alert_level = level_str

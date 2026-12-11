@@ -19,11 +19,6 @@ PcBridge       pcBridge(espNow, sysClock, alert);
 void setup() {
   alert.begin();
   pcBridge.begin();
-  pinMode(PIN_TLED1,OUTPUT);
-  pinMode(PIN_TLED2,OUTPUT);
-
-  digitalWrite(PIN_TLED1,LOW);
-  digitalWrite(PIN_TLED2,HIGH);
   delay(500);
   if (!espNow.begin()) {
     pcBridge.emitAck("init", Protocol::GATEWAY_ID, "failed", "esp_now_init_failed");

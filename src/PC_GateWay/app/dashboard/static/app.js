@@ -245,12 +245,33 @@ function renderOtaStatus(ota) {
 
   btn.disabled = !!ota.is_busy;
   if (!ota.is_busy) {
-    label.textContent = "Trạng thái: Sẵn sàng (IDLE)";
-    pctLabel.textContent = "0%";
-    bar.style.width = "0%";
+    if (ota.last_result === "completed") {
+      const target = ota.last_target_node_id || "";
+      const chunks = ota.last_total_chunks || 0;
+      label.textContent = `Hoàn thành nạp OTA cho ${target} (${chunks}/${chunks} gói — ${ota.last_message || "Thành công"})`;
+      label.style.color = "#15803d";
+      pctLabel.textContent = "100%";
+      bar.style.width = "100%";
+      bar.style.background = "#16a34a";
+    } else if (ota.last_result === "failed") {
+      const target = ota.last_target_node_id || "";
+      label.textContent = `Nạp OTA cho ${target} thất bại (${ota.last_message || "Lỗi truyền"})`;
+      label.style.color = "#b91c1c";
+      pctLabel.textContent = "0%";
+      bar.style.width = "0%";
+      bar.style.background = "#dc2626";
+    } else {
+      label.textContent = "Trạng thái: Sẵn sàng (IDLE)";
+      label.style.color = "";
+      pctLabel.textContent = "0%";
+      bar.style.width = "0%";
+      bar.style.background = "";
+    }
     return;
   }
 
+  label.style.color = "";
+  bar.style.background = "";
   label.textContent = `Đang nạp cho ${ota.target_node_id} (${ota.state} — gói ${ota.current_chunk}/${ota.total_chunks})`;
   pctLabel.textContent = `${ota.percent}%`;
   bar.style.width = `${ota.percent}%`;

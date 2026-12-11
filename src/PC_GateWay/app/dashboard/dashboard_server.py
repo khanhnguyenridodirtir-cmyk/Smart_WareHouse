@@ -221,6 +221,18 @@ class DashboardServer:
             ota_status = self._transformer.format_ota_status(self._ota_manager)
             if ota_status["is_busy"] or last_ota_busy:
                 await self._broadcast_async({"event": "ota_progress", "data": ota_status})
+            if last_ota_busy and not ota_status["is_busy"] and ota_status.get("last_result"):
+                res_ok = ota_status["last_result"] == "completed"
+                target = ota_status.get("last_target_node_id") or "unknown"
+                msg = ota_status.get("last_message") or ("Hoàn tất" if res_ok else "Thất bại")
+                log_entry = self._transformer.append_command_log(
+                    node_id=target,
+                    action="ota.done",
+                    detail=f"Nạp OTA {'thành công' if res_ok else 'thất bại'}: {msg}",
+                    source="OTAManager",
+                    status="COMPLETED" if res_ok else "FAILED",
+                )
+                await self._broadcast_async({"event": "command_log", "data": log_entry})
             last_ota_busy = ota_status["is_busy"]
 
             serial_ok = bool(self._serial_client.is_connected()) if self._serial_client else False

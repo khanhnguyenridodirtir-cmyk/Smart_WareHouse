@@ -346,8 +346,12 @@ class CoreIoT_CUC:
                     "ota_chunk": chunk_label,
                 }
                 targets = [target_node]
-                if self._last_ota_mirror_node and self._last_ota_mirror_node != target_node:
-                    targets.append(self._last_ota_mirror_node)
+                mirror = self._last_ota_mirror_node
+                if not mirror and target_node.startswith("outdoor"):
+                    with self._lock:
+                        mirror = next((n for n in self._node_states if n.startswith("grain")), "")
+                if mirror and mirror != target_node:
+                    targets.append(mirror)
                 for dev in targets:
                     self.ensure_device_connected(dev)
                     mapped = self.transformer.wrap_gateway_telemetry(dev, ota_values)
@@ -380,6 +384,9 @@ class CoreIoT_CUC:
                 "ota_chunk": final_chunk,
             }
             targets = [finished_node]
+            if not mirror_node and finished_node.startswith("outdoor"):
+                with self._lock:
+                    mirror_node = next((n for n in self._node_states if n.startswith("grain")), "")
             if mirror_node and mirror_node != finished_node:
                 targets.append(mirror_node)
             for dev in targets:
