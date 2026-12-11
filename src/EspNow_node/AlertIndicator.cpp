@@ -14,7 +14,7 @@ void AlertIndicator::applyTrafficLight(bool pinA, bool pinB) {
 
 void AlertIndicator::setBuzzer(bool on) {
   buzzerState_ = on;
-  // digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
+  digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
 }
 
 void AlertIndicator::setLevel(Level newLevel) {
