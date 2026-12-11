@@ -23,7 +23,7 @@ void setup() {
   delay(600);
 
   gateway.begin();
-  sensor.begin();
+//  sensor.begin();
 }
 
 void loop() {
