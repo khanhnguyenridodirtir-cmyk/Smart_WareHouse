@@ -91,3 +91,7 @@ Mỗi hàm trả về `true` nếu có gói mới chưa đọc và chép dữ li
    - Khi callback `onDataRecv` chạy (ngữ cảnh ngắt/task Wi-Fi), `handleReceive()` đọc byte đầu tiên (`PacketType`) để phân loại, sau đó `storeSlot()` gọi `Protocol::tryDecode(raw, len, pkt)` để kiểm tra tính hợp lệ của gói tin trước khi ghi vào slot.
    - Cả `storeSlot()` và `popSlot()` đều khóa vùng găng bằng `portENTER_CRITICAL(&mux_)` / `portEXIT_CRITICAL(&mux_)` nhằm tránh race condition giữa callback ESP-NOW và `loop()` chính.
    - **Đặc điểm lưu ý**: mỗi loại lệnh dùng 1 slot đơn (`ready` flag), nên nếu Gateway gửi dồn dập cùng một loại gói trước khi `loop()` kịp `pop`, gói mới hơn sẽ ghi đè gói cũ chưa đọc.
+
+---
+
+**Tác giả:** Phan Quốc Huy
