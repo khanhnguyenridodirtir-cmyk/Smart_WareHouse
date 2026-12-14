@@ -68,25 +68,25 @@ flowchart TD
 <table>
   <tr>
     <td align="center">
-      <img src="doc/image/Ảnh%201%20grain%20node.HEIC" alt="Grain Node 1" width="260" /><br />
+      <img src="doc/image/Ảnh_1_grain_node.jpg" alt="Grain Node 1" width="260" /><br />
       <b>Grain Node (Góc 1)</b>
     </td>
     <td align="center">
-      <img src="doc/image/Ảnh%202%20grain%20node.HEIC" alt="Grain Node 2" width="260" /><br />
+      <img src="doc/image/Ảnh_2_grain_node.jpg" alt="Grain Node 2" width="260" /><br />
       <b>Grain Node (Góc 2)</b>
     </td>
     <td align="center">
-      <img src="doc/image/Ảnh%203%20grain%20node.HEIC" alt="Grain Node 3" width="260" /><br />
+      <img src="doc/image/Ảnh_3_grain_node.jpg" alt="Grain Node 3" width="260" /><br />
       <b>Grain Node (Góc 3)</b>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="doc/image/Ảnh%20outdoor%20node.HEIC" alt="Outdoor Node" width="260" /><br />
+      <img src="doc/image/Ảnh_outdoor_node.jpg" alt="Outdoor Node" width="260" /><br />
       <b>Outdoor Node (Modbus RS485)</b>
     </td>
     <td align="center">
-      <img src="doc/image/Ảnh%20espnow%20node.HEIC" alt="ESP-NOW Gateway Node" width="260" /><br />
+      <img src="doc/image/Ảnh_espnow_node.jpg" alt="ESP-NOW Gateway Node" width="260" /><br />
       <b>ESP32 Gateway (EspNow_node)</b>
     </td>
     <td></td>
