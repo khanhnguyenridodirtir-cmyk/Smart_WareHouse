@@ -1,0 +1,2 @@
+// FILE CẤU HÌNH CHO HỆ THỐNG
+#define DEBUG_MODE
