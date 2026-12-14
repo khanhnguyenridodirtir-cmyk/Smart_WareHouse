@@ -23,7 +23,7 @@ void setup() {
   delay(600);
 
   gateway.begin();
-//  sensor.begin();
+  sensor.begin();
 }
 
 void loop() {
@@ -35,7 +35,7 @@ void loop() {
 
     const ModbusSensor::Reading reading = sensor.read();
     ++packetSeq;
-
+#ifdef DEBUG_MODE
     if (reading.tempValid && reading.humValid) {
       Serial.printf("[OUTDOOR] Seq=%lu | Temp=%.1f C | Hum=%.1f %%\n",
                     static_cast<unsigned long>(packetSeq),
@@ -45,7 +45,7 @@ void loop() {
                     static_cast<unsigned long>(packetSeq),
                     reading.tempValid, reading.humValid);
     }
-
+#endif
     gateway.sendOutdoorTelemetry(packetSeq, reading.temperature, reading.humidity);
   }
 }
