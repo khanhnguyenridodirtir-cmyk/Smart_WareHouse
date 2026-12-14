@@ -77,3 +77,7 @@ void loop() {
 ### Xử lý hủy lỗi (`abortWithError`)
 
 - Khi gặp lỗi nghiêm trọng ở pha ghi chunk hoặc kết thúc thiếu gói, `abortWithError()` đặt `inProgress_ = false`, gọi `Update.abort()` để hủy bản ghi dở trong Flash (tránh làm hỏng firmware đang chạy hiện tại) và gửi ACK `"failed"` về Gateway.
+
+---
+
+**Tác giả:** Phan Quốc Huy
