@@ -1,0 +1,17 @@
+services:
+  pc-gateway:
+    build: .
+    container_name: smart-warehouse-gateway
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${DASHBOARD_PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data
+      # Tren Linux/Raspberry Pi, bo comment 2 dong duoi de tu do cong USB (/dev/ttyUSB*, /dev/ttyACM*)
+      - /dev:/dev
+    privileged: true
+    # Hoac map dich danh 1 cong co dinh neu can:
+    # devices:
+    #   - "/dev/ttyUSB0:/dev/ttyUSB0"

@@ -1,4 +1,5 @@
 import serial
+from serial.tools import list_ports
 
 from app.config import (
     SERIAL_PORT,
@@ -8,15 +9,36 @@ from app.config import (
     MAX_LINE_SIZE
 )
 
+_ESP_UART_KEYWORDS = ("cp210", "ch340", "ch9102", "ftdi", "usb jtag", "espressif", "usb-serial", "uart")
+
 
 class SerialPC:
-    def __init__(self):
-        self.port = SERIAL_PORT
+    def __init__(self, port: str = SERIAL_PORT):
+        self.configured_port = (port or "auto").strip()
+        self.port = self.configured_port
         self.baud_rate = BAUD_RATE
         self.timeout = SERIAL_TIMEOUT
 
         self.connection = None
         self.running = False
+
+    def _detect_candidate_ports(self) -> list[str]:
+        """Liệt kê cổng Serial khả dụng, ưu tiên chip USB-UART của ESP32."""
+        preferred: list[str] = []
+        others: list[str] = []
+        for info in list_ports.comports():
+            device = info.device or ""
+            hwid = (info.hwid or "").strip().lower()
+            # Bo qua cac cong ao /dev/ttyS* khong co phan cung that tren Linux/Docker
+            if device.startswith("/dev/ttyS") and (not hwid or hwid == "n/a"):
+                continue
+
+            desc = f"{info.description or ''} {info.manufacturer or ''} {info.hwid or ''}".lower()
+            if any(kw in desc for kw in _ESP_UART_KEYWORDS):
+                preferred.append(device)
+            elif device:
+                others.append(device)
+        return preferred + others
 
     # --------------------------------------
     # Connect to ESP32
@@ -25,22 +47,32 @@ class SerialPC:
         if self.is_connected():
             return True
 
-        try:
-            self.connection = serial.Serial(
-                port=self.port,
-                baudrate=self.baud_rate,
-                timeout=self.timeout
-            )
+        if self.configured_port.lower() == "auto":
+            candidates = self._detect_candidate_ports()
+            if not candidates:
+                print("[SERIAL ERROR] Auto-detect: không tìm thấy cổng Serial nào")
+                return False
+        else:
+            candidates = [self.configured_port]
 
-            self.running = True
+        last_error = None
+        for target_port in candidates:
+            try:
+                self.connection = serial.serial_for_url(
+                    target_port,
+                    baudrate=self.baud_rate,
+                    timeout=self.timeout,
+                )
+                self.port = target_port
+                self.running = True
+                print(f"[SERIAL] Connected to {self.port}")
+                return True
+            except serial.SerialException as error:
+                last_error = error
+                self.connection = None
 
-            print(f"[SERIAL] Connected to {self.port}")
-            return True
-
-        except serial.SerialException as error:
-            self.connection = None
-            print(f"[SERIAL ERROR] {error}")
-            return False
+        print(f"[SERIAL ERROR] {last_error}")
+        return False
 
     # --------------------------------------
     # Check connection

@@ -8,6 +8,8 @@ from app.communication.serial_client import SerialPC
 from app.config import (
     DEBUG_MODE,
     PROTOCOL_VERSION,
+    DASHBOARD_HOST,
+    DASHBOARD_PORT,
     RETRY_COMMAND_CONFIG,
     COREIOT_ACCESS_TOKEN,
     COREIOT_HOST,
@@ -121,19 +123,20 @@ def setup():
         dispatcher=dispatcher,
         dataflow_traffic=dataflow_traffic
     )
-    if not COREIOT_ACCESS_TOKEN:
-        raise RuntimeError("Thiếu COREIOT_ACCESS_TOKEN trong file .env")
     coreiot_cuc = CoreIoT_CUC(
-    access_token=COREIOT_ACCESS_TOKEN,
-    hostname=COREIOT_HOST,
-    port=COREIOT_PORT,
-    command_manager=command_manager,
-    dataflow_traffic=dataflow_traffic,
-    ota_manager=ota_manager,
-    ai_controller=ai_controller,
-)
+        access_token=COREIOT_ACCESS_TOKEN,
+        hostname=COREIOT_HOST,
+        port=COREIOT_PORT,
+        command_manager=command_manager,
+        dataflow_traffic=dataflow_traffic,
+        ota_manager=ota_manager,
+        ai_controller=ai_controller,
+    )
     coreiot_cuc.attach_dispatcher(dispatcher)
-    coreiot_cuc.start()
+    if COREIOT_ACCESS_TOKEN:
+        coreiot_cuc.start()
+    else:
+        logger.warning("[CoreIoT] Chưa cấu hình COREIOT_ACCESS_TOKEN -> chạy chế độ Local Dashboard only.")
     dashboard_cuc = Dashboard_CUC(
         command_manager=command_manager,
         dataflow_traffic=dataflow_traffic,
@@ -143,8 +146,8 @@ def setup():
         serial_client=serial_client,
         cloud_cuc=coreiot_cuc,
         database=db,
-        host="127.0.0.1",
-        port=8000,
+        host=DASHBOARD_HOST,
+        port=DASHBOARD_PORT,
     )
     dashboard_cuc.attach_dispatcher(dispatcher)
     dashboard_cuc.start()

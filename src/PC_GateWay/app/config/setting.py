@@ -17,10 +17,14 @@ GATEWAY_RPC_TOPIC: str = os.getenv("GATEWAY_RPC_TOPIC", "v1/gateway/rpc")
 RPC_RESPONSE_PREFIX: str = os.getenv("RPC_RESPONSE_PREFIX", "v1/devices/me/rpc/response")
 RPC_REQUEST_TOPIC: str = os.getenv("RPC_REQUEST_TOPIC", "v1/devices/me/rpc/request/+")
 #2 Cấu hình serial 
-SERIAL_PORT: str = os.getenv("SERIAL_PORT", "COM3")
+SERIAL_PORT: str = os.getenv("SERIAL_PORT", "auto")
 BAUD_RATE: int = int(os.getenv("SERIAL_BAUDRATE", "115200"))
 SERIAL_TIMEOUT :int = int(os.getenv("SERIAL_TIMEOUT","1"))
 MAX_LINE_SIZE :int = int(os.getenv("MAX_LINE_SIZE",1024))
+
+#3 Cấu hình Local Dashboard
+DASHBOARD_HOST: str = os.getenv("DASHBOARD_HOST", "0.0.0.0")
+DASHBOARD_PORT: int = int(os.getenv("DASHBOARD_PORT", "8000"))
 
 # System
 DEVICE_NAME = "SMART_GRANARY"

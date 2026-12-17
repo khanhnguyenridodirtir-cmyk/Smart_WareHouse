@@ -6,8 +6,5 @@ numpy
 scikit-learn
 joblib
 fastapi
-uvicorn
-python-dotenv
-fastapi 
-uvicorn 
+uvicorn[standard]
 python-multipart
