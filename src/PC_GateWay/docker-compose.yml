@@ -4,7 +4,7 @@ services:
     container_name: smart-warehouse-gateway
     restart: unless-stopped
     env_file:
-      - .env
+      - .env.example
     ports:
       - "${DASHBOARD_PORT:-8000}:8000"
     volumes:
