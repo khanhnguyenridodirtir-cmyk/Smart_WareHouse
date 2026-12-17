@@ -37,6 +37,7 @@ class AIController:
         self.predictor = MoldPredictor()
         self.latest_results: dict[str, AIResult] = {}
         self._last_fan_cmd_time: dict[str, float] = {}
+        self._last_alert_level: Optional[str] = None
         self._dataflow_traffic=dataflow_traffic
 
     def set_simulation(self, node_id: str, override_data: Optional[dict[str, Any]]) -> Optional[AIResult]:
@@ -85,11 +86,11 @@ class AIController:
         # Lớp bảo vệ vật lý (Safety Guard) bắt lỗi quá nhiệt ngoài vùng huấn luyện của model
 
         overheat_note = ""
-        if temp_air >= 50.0 or temp_obj >= 50.0:
+        if temp_air >= 40.0 or temp_obj >= 40.0:
             risk_level = max(risk_level, 2)
             ssl_days = min(ssl_days, 3.0)
             overheat_note = f"QUÁ NHIỆT nghiêm trọng ({temp_air}°C / hạt {temp_obj}°C)! "
-        elif temp_air >= 42.0 or temp_obj >= 45.0:
+        elif temp_air > 35.0 or temp_obj > 35.0:
             risk_level = max(risk_level, 1)
             ssl_days = min(ssl_days, 14.0)
             overheat_note = f"Cảnh báo nhiệt độ cao ({temp_air}°C / hạt {temp_obj}°C). "
@@ -130,6 +131,7 @@ class AIController:
         self.latest_results[node_id] = result
 
         self._apply_fan_control(node_id, fan_rec, fan_is_on, reason)
+        self._sync_gateway_alert()
 
         if self.dispatcher is not None:
             self.dispatcher.dispatch("ai_evaluated", {"result": result})
@@ -145,8 +147,8 @@ class AIController:
         temp_obj: float = 30.0,
         temp_out: Optional[float] = None,
     ) -> tuple[bool, str]:
-        is_overheat = temp_air >= 45.0 or temp_obj >= 45.0
-        is_critical_heat = temp_air >= 50.0 or temp_obj >= 50.0
+        is_overheat = temp_air >= 38.0 or temp_obj >= 38.0
+        is_critical_heat = temp_air >= 40.0 or temp_obj >= 40.0
 
         # Ưu tiên xả nhiệt khẩn cấp khi kho quá nóng (vượt qua khóa độ ẩm)
         if is_overheat:
@@ -192,3 +194,22 @@ class AIController:
         )
         if cmd is not None:
             self._last_fan_cmd_time[node_id] = now
+
+    def _sync_gateway_alert(self) -> None:
+        """Đồng bộ mức cảnh báo cao nhất của các kho xuống đèn/còi AlertIndicator trên EspNow_node."""
+        if not self.latest_results or self.command_manager is None:
+            return
+        max_level = max(r.mold_risk_level for r in self.latest_results.values())
+        level_map = {0: "safe", 1: "warning", 2: "danger"}
+        level_str = level_map.get(max_level, "safe")
+        if level_str == self._last_alert_level:
+            return
+
+        cmd = self.command_manager.send_command(
+            target_node_id="gw-01",
+            action="alert.set",
+            parameters={"level": level_str},
+            source="ai_alert",
+        )
+        if cmd is not None:
+            self._last_alert_level = level_str

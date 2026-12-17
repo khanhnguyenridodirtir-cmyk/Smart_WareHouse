@@ -12,6 +12,7 @@
   "firmwareId": null,
   "softwareId": null,
   "defaultEdgeRuleChainId": null,
+  "default": false,
   "profileData": {
     "configuration": {
       "type": "DEFAULT"
@@ -24,6 +25,5 @@
       "provisionDeviceSecret": null
     },
     "alarms": null
-  },
-  "default": false
+  }
 }

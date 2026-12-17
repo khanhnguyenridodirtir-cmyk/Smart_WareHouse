@@ -34,7 +34,8 @@
 // Cảm biến nhiệt độ & độ ẩm ngoài trời qua RS485 (UART1)
 #define PIN_RS485_TX  6   // Chân D3 trên YoloUNO -> chân TX module RS485
 #define PIN_RS485_RX  7   // Chân D4 trên YoloUNO -> chân RX module RS485
-
+#define PIN_TLED1 8
+#define PIN_TLED2 9
 
 #elif defined(DEVICE_GATEWAY)
 // ==========================================

@@ -1,7 +1,7 @@
 #include <Arduino.h>
-#include "AlertIndicator.h"
-#include "EspNowHub.h"
-#include "PcBridge.h"
+#include "AlertIndicator/AlertIndicator.h"
+#include "EspNowHub/EspNowHub.h"
+#include "PcBridge/PcBridge.h"
 #include "SystemClock.h"
 
 namespace {
@@ -26,6 +26,7 @@ void setup() {
 }
 
 void loop() {
+  
   Protocol::GrainTelemetryPacket grainPkt{};
   if (espNow.popGrainTelemetry(grainPkt)) {
     pcBridge.emitGrainTelemetry(grainPkt);

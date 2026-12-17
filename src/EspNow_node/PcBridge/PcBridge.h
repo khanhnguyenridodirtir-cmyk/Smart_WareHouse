@@ -2,9 +2,9 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include "AlertIndicator.h"
-#include "EspNowHub.h"
-#include "SystemClock.h"
+#include "../AlertIndicator/AlertIndicator.h"
+#include "../EspNowHub/EspNowHub.h"
+#include "../SystemClock.h"
 #include "protocol.h"
 
 class PcBridge {

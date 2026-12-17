@@ -52,6 +52,7 @@ class DashboardTransform:
             self._zones[node_id] = {
                 "node_id": node_id,
                 "display_name": f"Kho {zone_index}",
+                "visible": True,
                 "online": False,
                 "temperature": None,
                 "temperature_object": None,
@@ -78,12 +79,22 @@ class DashboardTransform:
             self._history[node_id] = deque(maxlen=self._max_history_points)
         return self._zones[node_id]
 
-    def register_known_node(self, node_id: str) -> Optional[dict[str, Any]]:
+    def register_known_node(self, node_id: str, visible: bool = True) -> Optional[dict[str, Any]]:
         if not node_id or node_id.startswith("outdoor"):
             return None
         with self._lock:
             zone = self._ensure_zone_locked(node_id)
+            zone["visible"] = bool(visible)
             return self._clone_zone(zone)
+
+    def set_zone_visibility(self, node_id: str, visible: bool) -> Optional[dict[str, Any]]:
+        if not node_id or node_id.startswith("outdoor"):
+            return None
+        with self._lock:
+            if node_id not in self._zones:
+                return None
+            self._zones[node_id]["visible"] = bool(visible)
+            return self._clone_zone(self._zones[node_id])
 
     def remove_zone(self, node_id: str) -> bool:
         if not node_id or node_id.startswith("outdoor"):
@@ -231,6 +242,10 @@ class DashboardTransform:
                 "current_chunk": 0,
                 "total_chunks": 0,
                 "percent": 0.0,
+                "last_result": None,
+                "last_target_node_id": None,
+                "last_message": "",
+                "last_total_chunks": 0,
             }
 
         state_val = getattr(ota_manager.state, "value", str(ota_manager.state))
@@ -258,6 +273,10 @@ class DashboardTransform:
             "current_chunk": current_display,
             "total_chunks": total,
             "percent": percent,
+            "last_result": getattr(ota_manager, "last_result", None),
+            "last_target_node_id": getattr(ota_manager, "last_target_node_id", None),
+            "last_message": getattr(ota_manager, "last_message", ""),
+            "last_total_chunks": int(getattr(ota_manager, "last_total_chunks", 0) or 0),
         }
 
     def append_command_log(

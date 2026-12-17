@@ -20,11 +20,13 @@ class Dashboard_CUC:
         health_monitor: Any = None,
         serial_client: Any = None,
         cloud_cuc: Any = None,
+        database: Any = None,
         host: str = "127.0.0.1",
         port: int = 8000,
     ) -> None:
         self._health_monitor = health_monitor
         self._traffic = dataflow_traffic
+        db = database if database is not None else getattr(health_monitor, "database", None)
         self.transformer = DashboardTransform()
         self.command = DashboardCommand(
             command_manager=command_manager,
@@ -34,6 +36,7 @@ class Dashboard_CUC:
             ai_controller=ai_controller,
             health_monitor=health_monitor,
             cloud_cuc=cloud_cuc,
+            database=db,
         )
         self.server = DashboardServer(
             transformer=self.transformer,
@@ -46,10 +49,16 @@ class Dashboard_CUC:
             port=port,
         )
 
-        # Chỉ khởi tạo sẵn các kho đã khai báo trong HealthMonitor (nếu có)
+        # Khởi tạo sẵn các kho đã đăng ký từ DB (hoặc từ HealthMonitor.expected_nodes)
+        visibility_map: dict[str, bool] = {}
+        if db is not None and hasattr(db, "list_registered_nodes"):
+            for item in db.list_registered_nodes("grain"):
+                visibility_map[str(item["node_id"])] = bool(item.get("is_visible", True))
+
         if health_monitor is not None:
             for node_id in getattr(health_monitor, "expected_nodes", []):
-                self.transformer.register_known_node(str(node_id))
+                nid = str(node_id)
+                self.transformer.register_known_node(nid, visible=visibility_map.get(nid, True))
 
     def start(self) -> None:
         self.server.start()
@@ -65,6 +74,11 @@ class Dashboard_CUC:
         dispatcher.register("command_ack_received", self.on_command_ack_received)
         dispatcher.register("cloud_rpc_executed", self.on_cloud_rpc_executed)
 
+    def _is_expected_node(self, node_id: str) -> bool:
+        if self._health_monitor is None:
+            return True
+        return node_id in self._health_monitor.expected_nodes
+
     def on_telemetry_received(self, event: dict[str, Any]) -> None:
         telemetry = event.get("telemetry")
         if telemetry is not None:
@@ -77,11 +91,7 @@ class Dashboard_CUC:
         if not node_id or not payload:
             return
 
-        if (
-            self._health_monitor is not None
-            and not node_id.startswith("outdoor")
-            and node_id not in self._health_monitor.expected_nodes
-        ):
+        if not node_id.startswith("outdoor") and not self._is_expected_node(node_id):
             return
 
         updated = self.transformer.update_telemetry(node_id, payload)
@@ -94,7 +104,8 @@ class Dashboard_CUC:
             if result is not None
             else self.transformer.to_dict(event.get("data", event))
         )
-        if not payload:
+        node_id = str(payload.get("node_id", ""))
+        if not node_id or node_id.startswith("outdoor") or not self._is_expected_node(node_id):
             return
 
         zone = self.transformer.update_ai_result(payload)
@@ -105,6 +116,8 @@ class Dashboard_CUC:
         raw = self.transformer.to_dict(event.get("node", event))
         node_id = str(raw.get("node_id") or raw.get("device_id") or "")
         if not node_id:
+            return
+        if not node_id.startswith("outdoor") and not self._is_expected_node(node_id):
             return
 
         if "status" in raw:
@@ -136,6 +149,8 @@ class Dashboard_CUC:
         method = str(event.get("method") or "").strip()
         params = event.get("params") or {}
         if not node_id:
+            return
+        if not node_id.startswith("outdoor") and not self._is_expected_node(node_id):
             return
 
         if method == "fan.set":

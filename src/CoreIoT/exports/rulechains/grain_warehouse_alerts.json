@@ -11,12 +11,12 @@
     }
   },
   "metadata": {
-    "version": 6,
+    "version": 8,
     "firstNodeIndex": 13,
     "nodes": [
       {
         "type": "org.thingsboard.rule.engine.filter.TbJsFilterNode",
-        "name": "Kiểm tra nhiệt độ cao",
+        "name": "Kiểm tra nhiệt độ hạt cao",
         "debugSettings": null,
         "singletonMode": false,
         "queueName": null,
@@ -61,7 +61,7 @@
       },
       {
         "type": "org.thingsboard.rule.engine.action.TbClearAlarmNode",
-        "name": "Xóa cảnh báo nhiệt độ cao",
+        "name": "Xóa cảnh báo nhiệt độ hạt cao",
         "debugSettings": null,
         "singletonMode": false,
         "queueName": null,
@@ -343,6 +343,70 @@
           "layoutX": 1948,
           "layoutY": 257
         }
+      },
+      {
+        "type": "org.thingsboard.rule.engine.filter.TbJsFilterNode",
+        "name": "Kiểm tra nhiệt độ môi trường trong kho",
+        "debugSettings": null,
+        "singletonMode": false,
+        "queueName": null,
+        "configurationVersion": 0,
+        "configuration": {
+          "scriptLang": "TBEL",
+          "jsScript": "return msg.temperature > 20;",
+          "tbelScript": "return msg.air_temperature_c != null && msg.air_temperature_c > 35;"
+        },
+        "additionalInfo": {
+          "description": "",
+          "layoutX": 877,
+          "layoutY": 573
+        }
+      },
+      {
+        "type": "org.thingsboard.rule.engine.action.TbCreateAlarmNode",
+        "name": "Tạo cảnh báo nhiệt độ môi trường cao",
+        "debugSettings": null,
+        "singletonMode": false,
+        "queueName": null,
+        "configurationVersion": 0,
+        "configuration": {
+          "scriptLang": "TBEL",
+          "alarmDetailsBuildJs": "var details = {};\nif (metadata.prevAlarmDetails) {\n    details = JSON.parse(metadata.prevAlarmDetails);\n    //remove prevAlarmDetails from metadata\n    delete metadata.prevAlarmDetails;\n    //now metadata is the same as it comes IN this rule node\n}\n\n\nreturn details;",
+          "alarmDetailsBuildTbel": "var details = {};\nif (metadata.prevAlarmDetails != null) {\n    details = JSON.parse(metadata.prevAlarmDetails);\n    //remove prevAlarmDetails from metadata\n    metadata.remove('prevAlarmDetails');\n    //now metadata is the same as it comes IN this rule node\n}\n\n\nreturn details;",
+          "useMessageAlarmData": false,
+          "overwriteAlarmDetails": false,
+          "alarmType": "High Air Temperature",
+          "severity": "CRITICAL",
+          "propagate": false,
+          "relationTypes": [],
+          "propagateToOwner": false,
+          "propagateToTenant": false,
+          "dynamicSeverity": false
+        },
+        "additionalInfo": {
+          "description": "",
+          "layoutX": 1178,
+          "layoutY": 588
+        }
+      },
+      {
+        "type": "org.thingsboard.rule.engine.action.TbClearAlarmNode",
+        "name": "Xóa cảnh báo nhiệt độ môi trường cao",
+        "debugSettings": null,
+        "singletonMode": false,
+        "queueName": null,
+        "configurationVersion": 0,
+        "configuration": {
+          "scriptLang": "TBEL",
+          "alarmDetailsBuildJs": "var details = {};\nif (metadata.prevAlarmDetails) {\n    details = JSON.parse(metadata.prevAlarmDetails);\n    //remove prevAlarmDetails from metadata\n    delete metadata.prevAlarmDetails;\n    //now metadata is the same as it comes IN this rule node\n}\n\n\nreturn details;",
+          "alarmDetailsBuildTbel": "var details = {};\nif (metadata.prevAlarmDetails != null) {\n    details = JSON.parse(metadata.prevAlarmDetails);\n    //remove prevAlarmDetails from metadata\n    metadata.remove('prevAlarmDetails');\n    //now metadata is the same as it comes IN this rule node\n}\n\n\nreturn details;",
+          "alarmType": "High Air Temperature"
+        },
+        "additionalInfo": {
+          "description": "",
+          "layoutX": 1179,
+          "layoutY": 671
+        }
       }
     ],
     "connections": [
@@ -412,6 +476,11 @@
         "type": "Post telemetry"
       },
       {
+        "fromIndex": 9,
+        "toIndex": 16,
+        "type": "Post telemetry"
+      },
+      {
         "fromIndex": 10,
         "toIndex": 11,
         "type": "True"
@@ -435,6 +504,21 @@
         "fromIndex": 14,
         "toIndex": 15,
         "type": "Success"
+      },
+      {
+        "fromIndex": 16,
+        "toIndex": 17,
+        "type": "True"
+      },
+      {
+        "fromIndex": 16,
+        "toIndex": 18,
+        "type": "False"
+      },
+      {
+        "fromIndex": 17,
+        "toIndex": 14,
+        "type": "Created"
       }
     ],
     "ruleChainConnections": null
