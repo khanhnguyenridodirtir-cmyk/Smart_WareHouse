@@ -1,11 +1,16 @@
 import logging
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.test_runner import MetricsCollector, ModeLogFilter
+from app.core import CommandManager, Dispatcher
+from app.models import CommandAck, ResponseStatus
+from scripts.test_runner import MetricsCollector, ModeLogFilter, attach_measurement_wrappers
 
 
 def _make_record(logger_name: str, msg: str) -> logging.LogRecord:
@@ -58,6 +63,42 @@ class TestMetricsCollector(unittest.TestCase):
         summary = c.build_summary()
         self.assertIn("50.00%", summary)
         self.assertIn("50.00 / 50.00 / 50.00", summary)
+
+    def test_cmd_wrapper_captures_ack_via_dispatcher_and_filters_node(self):
+        dispatcher = Dispatcher()
+        serial = MagicMock()
+        serial.send.return_value = True
+        cmd_mgr = CommandManager(serial_client=serial)
+        dispatcher.register("command_ack_received", cmd_mgr.handle_ack)
+
+        pipeline = SimpleNamespace(dispatcher=dispatcher)
+        collector = MetricsCollector("cmd", node_filter="grain-01")
+        attach_measurement_wrappers(
+            mode="cmd",
+            collector=collector,
+            runner_logger=logging.getLogger("test_runner"),
+            pipeline=pipeline,
+            command_manager=cmd_mgr,
+            ota_manager=MagicMock(),
+            ai_controller=MagicMock(),
+        )
+
+        # Lệnh tới gw-01 (alert.set) phải bị bỏ qua khi --node grain-01
+        cmd_mgr.send_command("gw-01", "alert.set", {"level": "safe"})
+        cmd = cmd_mgr.send_command("grain-01", "fan.set", {"enabled": False})
+        self.assertIsNotNone(cmd)
+
+        ack = CommandAck(
+            command_id=cmd.command_id,
+            target_node_id="grain-01",
+            status=ResponseStatus.ACKNOWLEDGED,
+            timestamp=datetime.now(timezone.utc),
+        )
+        dispatcher.dispatch("command_ack_received", ack)
+
+        self.assertEqual(collector.cmd_sent, 1)
+        self.assertEqual(collector.cmd_acked, 1)
+        self.assertEqual(len(collector.cmd_rtts_ms), 1)
 
 
 if __name__ == "__main__":

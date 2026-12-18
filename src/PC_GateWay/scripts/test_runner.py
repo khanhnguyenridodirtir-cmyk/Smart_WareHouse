@@ -83,6 +83,7 @@ class MetricsCollector:
         self.rf_received = 0
         self.rf_duplicates = 0
         self.rf_dropped = 0
+        self.rf_serial_text = 0
         self.rf_lost_seqs = 0
         self.rf_last_seq: dict[str, int] = {}
         self.rf_last_ts: dict[str, float] = {}
@@ -139,6 +140,9 @@ class MetricsCollector:
     def record_rf_dropped(self) -> None:
         self.rf_dropped += 1
 
+    def record_rf_serial_text(self) -> None:
+        self.rf_serial_text += 1
+
     def record_cmd_sent(self, command_id: str, now: Optional[float] = None) -> None:
         ts = now if now is not None else time.monotonic()
         self.cmd_sent += 1
@@ -187,7 +191,8 @@ class MetricsCollector:
                 f"Tổng gói hợp lệ nhận được : {self.rf_received}",
                 f"Số sequence bị nhảy/mất   : {self.rf_lost_seqs}",
                 f"Gói trùng lặp (duplicate) : {self.rf_duplicates}",
-                f"Gói lỗi (dropped)         : {self.rf_dropped}",
+                f"Gói JSON lỗi (dropped)    : {self.rf_dropped}",
+                f"Dòng text Serial (bỏ qua) : {self.rf_serial_text}",
                 f"Tỷ lệ nhận thành công PDR : {pdr:.2f}%",
             ])
         elif self.mode == "cmd":
@@ -291,11 +296,16 @@ def attach_measurement_wrappers(
 
         def wrapped_process(raw_message: str):
             res = orig_process(raw_message)
+            stripped = raw_message.lstrip()
+            if not stripped.startswith("{"):
+                # Dòng log/boot text từ Serial ESP32, không phải gói JSON
+                collector.record_rf_serial_text()
+                return res
             try:
                 pkt = json.loads(raw_message)
             except Exception:
                 collector.record_rf_dropped()
-                runner_logger.warning("[RF] DROPPED invalid JSON packet")
+                runner_logger.warning("[RF] DROPPED malformed JSON packet")
                 return res
 
             if pkt.get("type") == "telemetry":
@@ -320,42 +330,51 @@ def attach_measurement_wrappers(
 
     elif mode == "cmd":
         orig_send = command_manager.send_command
-        orig_ack = command_manager.handle_ack
         orig_timeouts = command_manager.process_timeouts
 
         def wrapped_send(target_node_id, action, parameters=None, source="gateway_local", ttl_seconds=None):
             cmd = orig_send(target_node_id, action, parameters=parameters, source=source, ttl_seconds=ttl_seconds)
             if cmd is not None:
-                collector.record_cmd_sent(cmd.command_id)
-                runner_logger.info(
-                    "[CMD] TX id=%s | node=%s | action=%s | params=%s",
-                    cmd.command_id,
-                    target_node_id,
-                    action,
-                    parameters,
-                )
+                if not collector.node_filter or target_node_id == collector.node_filter:
+                    collector.record_cmd_sent(cmd.command_id)
+                    runner_logger.info(
+                        "[CMD] TX id=%s | node=%s | action=%s | params=%s",
+                        cmd.command_id,
+                        target_node_id,
+                        action,
+                        parameters,
+                    )
             return cmd
 
-        def wrapped_ack(ack):
+        def on_ack_event(ack):
+            if collector.node_filter and ack.target_node_id != collector.node_filter:
+                return
+            if ack.command_id not in collector.cmd_sent_time:
+                return
             rtt = collector.record_cmd_ack(ack.command_id)
             runner_logger.info(
-                "[CMD] ACK id=%s | status=%s | RTT=%s",
+                "[CMD] ACK id=%s | node=%s | status=%s | RTT=%s",
                 ack.command_id,
+                ack.target_node_id,
                 getattr(ack.status, "value", ack.status),
                 f"{rtt:.2f}ms" if rtt is not None else "N/A",
             )
-            return orig_ack(ack)
 
         def wrapped_timeouts():
             failed = orig_timeouts()
             if failed:
-                collector.record_cmd_failed(len(failed))
-                runner_logger.warning("[CMD] TIMEOUT/FAIL count=%d", len(failed))
+                relevant = [
+                    c for c in failed
+                    if not collector.node_filter or getattr(c, "target_node_id", None) == collector.node_filter
+                ]
+                if relevant:
+                    collector.record_cmd_failed(len(relevant))
+                    runner_logger.warning("[CMD] TIMEOUT/FAIL count=%d", len(relevant))
             return failed
 
         command_manager.send_command = wrapped_send
-        command_manager.handle_ack = wrapped_ack
         command_manager.process_timeouts = wrapped_timeouts
+        dispatcher.register("command_ack_received", on_ack_event)
 
     elif mode == "ota":
         orig_start = ota_manager.start_ota
@@ -379,8 +398,9 @@ def attach_measurement_wrappers(
                 )
             return ok
 
-        def wrapped_on_ack(ack):
-            res = orig_on_ack(ack)
+        def on_ota_ack_event(ack):
+            if collector.ota_status != "RUNNING":
+                return
             total = max(1, int(getattr(ota_manager, "total_chunks", 1) or 1))
             idx = int(getattr(ota_manager, "current_chunk_idx", 0) or 0)
             pct = int((idx / total) * 100)
@@ -388,11 +408,10 @@ def attach_measurement_wrappers(
             if milestone > collector.ota_last_pct_milestone and milestone > 0:
                 collector.ota_last_pct_milestone = milestone
                 runner_logger.info("[OTA] PROGRESS %d%% (%d/%d chunks)", milestone, idx, total)
-            if not getattr(ota_manager, "is_busy", True) and collector.ota_status == "RUNNING":
+            if not getattr(ota_manager, "is_busy", True):
                 collector.ota_finished_at = time.monotonic()
                 collector.ota_status = str(getattr(ota_manager, "last_result", "DONE") or "DONE")
                 runner_logger.info("[OTA] FINISHED status=%s", collector.ota_status)
-            return res
 
         def wrapped_on_fail(failed):
             if failed:
@@ -400,8 +419,8 @@ def attach_measurement_wrappers(
             return orig_on_fail(failed)
 
         ota_manager.start_ota = wrapped_start
-        ota_manager.on_ack = wrapped_on_ack
         ota_manager.on_commands_failed = wrapped_on_fail
+        dispatcher.register("command_ack_received", on_ota_ack_event)
 
     elif mode == "ai":
         orig_predict = ai_controller.predictor.predict
