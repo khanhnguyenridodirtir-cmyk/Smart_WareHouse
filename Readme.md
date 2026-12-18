@@ -63,6 +63,38 @@ flowchart TD
 
 ---
 
+## Hình ảnh phần cứng thực tế
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="doc/image/Ảnh_1_grain_node.jpg" alt="Grain Node 1" width="260" /><br />
+      <b>Grain Node (Góc 1)</b>
+    </td>
+    <td align="center">
+      <img src="doc/image/Ảnh_2_grain_node.jpg" alt="Grain Node 2" width="260" /><br />
+      <b>Grain Node (Góc 2)</b>
+    </td>
+    <td align="center">
+      <img src="doc/image/Ảnh_3_grain_node.jpg" alt="Grain Node 3" width="260" /><br />
+      <b>Grain Node (Góc 3)</b>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="doc/image/Ảnh_outdoor_node.jpg" alt="Outdoor Node" width="260" /><br />
+      <b>Outdoor Node (Modbus RS485)</b>
+    </td>
+    <td align="center">
+      <img src="doc/image/Ảnh_espnow_node.jpg" alt="ESP-NOW Gateway Node" width="260" /><br />
+      <b>ESP32 Gateway (EspNow_node)</b>
+    </td>
+    <td></td>
+  </tr>
+</table>
+
+---
+
 ## Hợp đồng truyền thông (Serial JSON Lines)
 
 Giao tiếp giữa **ESP32 Gateway** và **PC Gateway** sử dụng **JSON Lines** (mỗi bản tin một dòng UTF-8 kết thúc bằng `\n`, `115200 baud`).
