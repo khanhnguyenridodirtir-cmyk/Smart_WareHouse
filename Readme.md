@@ -1,261 +1,118 @@
-# Smart Warehouse — Nhà kho lương thực thông minh
+# Smart Warehouse — Hướng dẫn Sử dụng & Đo đạc Thực nghiệm
 
-Hệ thống giám sát và bảo quản lương thực thông minh theo kiến trúc IoT nhiều tầng. Các node cảm biến trong và ngoài kho giao tiếp không dây bằng **ESP-NOW** về **ESP32 Gateway**, chuyển tiếp qua **USB/Serial** lên **PC Gateway**. Tại đây, hệ thống thực hiện xử lý dữ liệu, suy luận **Edge AI**, lưu trữ SQLite, phục vụ **Local Web Dashboard**, đồng thời đồng bộ hai chiều và nạp **OTA** từ xa qua **CoreIoT Cloud** (Gateway MQTT API).
-
-> Phạm vi demo: phần chấp hành (quạt thông gió) được tích hợp trực tiếp trên `grain_node`, vẫn giữ giao thức lệnh tách biệt (`target_node_id`, `action`) để dễ dàng tách thành actuator node độc lập ở phiên bản triển khai thực tế.
-
-### Định hướng & Mô hình kho hướng tới
-
-- **Mô hình kho mục tiêu:** Hệ thống hướng tới **kho bảo quản nông sản / lương thực (lúa, gạo, ngũ cốc) quy mô vừa và nhỏ** chia thành nhiều khu vực/ô chứa (`grain-01`, `grain-02`, ...) kết hợp một trạm đo môi trường ngoài trời dùng chung (`outdoor-01`).
-- **Mục tiêu vận hành:** Phòng ngừa hiện tượng ủ nhiệt, tăng độ ẩm cân bằng (EMC) và nấm mốc thông qua giám sát liên tục kết hợp **Edge AI** tại chỗ; chỉ kích hoạt quạt thông gió khi không khí bên ngoài thực sự khô hơn bên trong để bảo toàn chất lượng hạt và tiết kiệm điện năng, đồng thời hỗ trợ mở rộng thêm node kho mới mà không cần đi dây mạng phức tạp.
+Nhánh này dùng để vận hành hệ thống **Smart Warehouse**, chạy kiểm thử đơn vị (`unittest`), đánh giá mô hình Edge AI và đo đạc số liệu thực nghiệm phục vụ báo cáo thông qua công cụ lọc log `scripts/test_runner.py` (giữ nguyên luồng chạy chính của `app/main.py`).
 
 ---
 
-## Mục tiêu & Tính năng chính
+## 1. Hướng dẫn cài đặt & chạy nhanh
 
-- **Giám sát đa điểm trong kho (`grain_node`):** Đo nhiệt độ & độ ẩm không khí (DHT20 - I2C), nhiệt độ khối lương thực (DS18B20 - 1-Wire), chất lượng không khí (MQ-135 - ADC) và điều khiển quạt thông gió.
-- **Giám sát môi trường ngoài trời (`outdoor_node`):** Đo nhiệt độ & độ ẩm ngoài trời qua giao tiếp **Modbus RS485** làm tham chiếu kiểm soát thông gió.
-- **Truyền thông không dây & cầu nối (`EspNow_node`):** Truyền gói nhị phân `<= 250 bytes` qua **ESP-NOW** hai chiều, cầu nối JSON Lines qua USB/Serial (`115200 baud`).
-- **Edge AI & Trọng tài điều khiển (`PC_GateWay`):** Dự đoán nguy cơ nấm mốc (`SAFE`/`WARNING`/`DANGER`), số ngày bảo quản an toàn (`SSL`), tính độ ẩm cân bằng (`EMC`) và độ ẩm tuyệt đối (`AH_in` vs `AH_out`) bằng Random Forest (`scikit-learn`); tự động bật/tắt quạt khi điều kiện ngoài trời khô hơn, kèm trọng tài `AUTO`/`MANUAL` (`DataflowTraffic`) với các mức giữ quyền thủ công `2m / 5m / 25m / 60m`.
-- **Đồng bộ hai chiều Local Web & CoreIoT:** Local Web Dashboard (`http://127.0.0.1:8000`) và CoreIoT Cloud (`v1/gateway/*`) đồng bộ tức thời dữ liệu cảm biến, cảnh báo AI, trạng thái quạt, chế độ `AUTO`/`MANUAL` và tiến độ nạp firmware OTA (`ota_progress`, `ota_state`, `ota_chunk`).
-- **Cảnh báo thông minh (CoreIoT RuleChain):** Tự động tạo/xóa Alarm và gửi Notification khi quá nhiệt, độ ẩm cao, nguy cơ nấm mốc cao hoặc node mất kết nối.
-
----
-
-## Kiến trúc tổng thể
-
-```mermaid
-flowchart TD
-    subgraph T1["Tầng Thiết bị (Cảm biến & Chấp hành)"]
-        direction LR
-        IN["grain_node\nDHT20 • DS18B20 • MQ-135 • Quạt"]
-        OUT["outdoor_node\nModbus RS485"]
-    end
-
-    subgraph T2["Tầng Cầu nối Không dây"]
-        HUB["EspNow_node\nESP32 Gateway"]
-    end
-
-    subgraph T3["Tầng Xử lý Biên (Edge)"]
-        direction LR
-        PC["PC_GateWay\nPipeline • SQLite • Edge AI • OTA"]
-        WEB["Local Web Dashboard\nFastAPI + WebSocket"]
-        PC <-->|HTTP / WebSocket| WEB
-    end
-
-    subgraph T4["Tầng Cloud"]
-        CORE["CoreIoT Cloud\nDashboard • RuleChain • Notification"]
-    end
-
-    IN <-->|ESP-NOW Telemetry / Command / OTA| HUB
-    OUT -->|ESP-NOW Telemetry| HUB
-    HUB <-->|USB Serial - JSON Lines| PC
-    PC <-->|MQTT Gateway API v1/gateway/*| CORE
-```
-
-| Thành phần | Vai trò | Kết nối chính |
-| --- | --- | --- |
-| Node trong kho (`grain_node`) | Đo không khí, nhiệt độ hạt, khí MQ-135; điều khiển relay quạt; nhận OTA | ESP-NOW |
-| Node ngoài kho (`outdoor_node`) | Đọc cảm biến nhiệt độ/độ ẩm ngoài trời qua Modbus RS485 | RS485, ESP-NOW |
-| ESP32 Gateway (`EspNow_node`) | Thu/phát gói ESP-NOW, quản lý trạng thái online/offline, cầu nối Serial | ESP-NOW, USB Serial |
-| PC Gateway (`src/PC_GateWay`) | Validate, SQLite, Edge AI, Local Web Dashboard, OTA Manager, CoreIoT CUC | Serial, HTTP/WS, MQTT |
-| CoreIoT Cloud (`src/CoreIoT`) | Dashboard đa kho, RuleChain cảnh báo, Notification, RPC điều khiển & OTA | MQTT Gateway API |
-
----
-
-## Hình ảnh phần cứng thực tế
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="doc/image/Ảnh_1_grain_node.jpg" alt="Grain Node 1" width="260" /><br />
-      <b>Grain Node (Góc 1)</b>
-    </td>
-    <td align="center">
-      <img src="doc/image/Ảnh_2_grain_node.jpg" alt="Grain Node 2" width="260" /><br />
-      <b>Grain Node (Góc 2)</b>
-    </td>
-    <td align="center">
-      <img src="doc/image/Ảnh_3_grain_node.jpg" alt="Grain Node 3" width="260" /><br />
-      <b>Grain Node (Góc 3)</b>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <img src="doc/image/Ảnh_outdoor_node.jpg" alt="Outdoor Node" width="260" /><br />
-      <b>Outdoor Node (Modbus RS485)</b>
-    </td>
-    <td align="center">
-      <img src="doc/image/Ảnh_espnow_node.jpg" alt="ESP-NOW Gateway Node" width="260" /><br />
-      <b>ESP32 Gateway (EspNow_node)</b>
-    </td>
-    <td></td>
-  </tr>
-</table>
-
----
-
-## Hợp đồng truyền thông (Serial JSON Lines)
-
-Giao tiếp giữa **ESP32 Gateway** và **PC Gateway** sử dụng **JSON Lines** (mỗi bản tin một dòng UTF-8 kết thúc bằng `\n`, `115200 baud`).
-
-### Telemetry từ Node
-
-`grain_node`:
-```json
-{
-  "type": "telemetry",
-  "version": 1,
-  "gateway_id": "gw-01",
-  "node_id": "grain-01",
-  "sequence": 4,
-  "timestamp": "2026-12-03T00:02:41Z",
-  "data": {
-    "temperature": 29.67,
-    "humidity": 42.18,
-    "temperature_object": 30.1,
-    "air_quality": 403.0,
-    "fan_status": "OFF"
-  }
-}
-```
-
-`outdoor_node`:
-```json
-{
-  "type": "telemetry",
-  "version": 1,
-  "gateway_id": "gw-01",
-  "node_id": "outdoor-01",
-  "sequence": 1,
-  "timestamp": "2026-12-03T00:02:40Z",
-  "data": {
-    "temperature_out": 31.5,
-    "humidity_out": 68.0
-  }
-}
-```
-
-### Lệnh điều khiển quạt & ACK
-
-```json
-{
-  "type": "command",
-  "version": 1,
-  "command_id": "cmd-20261208-a1b2c3",
-  "target_node_id": "grain-01",
-  "action": "fan.set",
-  "parameters": {
-    "enabled": true,
-    "duration_s": 300
-  }
-}
-```
-
-```json
-{
-  "type": "command_ack",
-  "version": 1,
-  "command_id": "cmd-20261208-a1b2c3",
-  "target_node_id": "grain-01",
-  "status": "acknowledged",
-  "timestamp": "2026-12-08T15:10:05Z",
-  "message": "Fan turned ON"
-}
-```
-
-### Nạp OTA qua Serial → ESP-NOW (`192 bytes/chunk`)
-
-1. Khởi tạo (`ota.begin`):
-```json
-{
-  "type": "command",
-  "version": 1,
-  "command_id": "cmd-20261208-ota01",
-  "target_node_id": "grain-01",
-  "action": "ota.begin",
-  "parameters": {
-    "size": 720656,
-    "chunks": 3754,
-    "md5": "3eec4f7d3b2af82f31278a4e7f1a9d60"
-  }
-}
-```
-2. Gửi từng mảnh (`ota.chunk`, dữ liệu `d` mã hóa Base64):
-```json
-{
-  "type": "command",
-  "version": 1,
-  "command_id": "cmd-20261208-ota02",
-  "target_node_id": "grain-01",
-  "action": "ota.chunk",
-  "parameters": {
-    "i": 0,
-    "d": "6QUCP7R4N0DuAAAACQAAAAD//wAAAAAB..."
-  }
-}
-```
-3. Kết thúc & kiểm tra MD5 (`ota.end`): gửi `action: "ota.end"` với `parameters: {"md5": "..."}` sau khi toàn bộ chunk nhận được ACK.
-
----
-
-## Cấu trúc mã nguồn
-
-```text
-.
-├── src/
-│   ├── grain_node/        # Firmware node kho (DHT20, DS18B20, MQ-135, Relay, OTA)
-│   ├── outdoor_node/      # Firmware node ngoài trời (Modbus RS485)
-│   ├── EspNow_node/       # Firmware ESP32 Gateway (ESP-NOW <-> Serial)
-│   ├── PC_GateWay/        # Ứng dụng Edge Gateway (Python, AI, Local Web, CoreIoT, OTA)
-│   ├── CoreIoT/           # Exports Dashboard, Device Profiles, RuleChain & hướng dẫn CoreIoT
-│   └── shared/            # Mã dùng chung cho firmware
-├── include/               # Cấu hình chân (Board_Pins.h) và khung gói ESP-NOW (protocol.h)
-├── boards/                # Định nghĩa board YoloUNO (ESP32-S3) cho PlatformIO
-└── platformio.ini         # Cấu hình build 3 môi trường: grain_node, outdoor_node, gateway
-```
-
----
-
-## Trạng thái triển khai
-
-| Hạng mục | Trạng thái | Tài liệu chi tiết |
-| --- | --- | --- |
-| Firmware `grain_node`, `outdoor_node`, `EspNow_node` | Đã triển khai | [platformio.ini](platformio.ini), [include/protocol.h](include/protocol.h) |
-| PC Gateway (Pipeline, SQLite, Edge AI, Local Web, OTA) | Đã triển khai | [src/PC_GateWay/README.md](src/PC_GateWay/README.md) |
-| CoreIoT Cloud (Gateway MQTT API, Dashboard, RuleChain, RPC 2 chiều) | Đã triển khai | [src/CoreIoT/Readme.md](src/CoreIoT/Readme.md) |
-
----
-
-## Hướng dẫn build & chạy nhanh
-
-### 1. Build & nạp firmware (PlatformIO)
-
+### A. Nạp firmware cho các node ESP32 (PlatformIO)
 ```powershell
 pio run -e grain_node -t upload
 pio run -e outdoor_node -t upload
 pio run -e gateway -t upload
 ```
 
-### 2. Cấu hình & chạy PC Gateway
+### B. Chuẩn bị môi trường PC Gateway
+1. Tạo file `src/PC_GateWay/.env` với `COREIOT_ACCESS_TOKEN` và `SERIAL_PORT` (ví dụ `COM3`).
+2. Cài đặt thư viện & vào thư mục `src/PC_GateWay`:
+   ```powershell
+   cd src\PC_GateWay
+   pip install -r requirements.txt
+   ```
+3. (Nếu chưa có file `.pkl`) Train và đánh giá mô hình Edge AI:
+   ```powershell
+   python -m scripts.train_ai_model
+   python -m scripts.evaluate_ai_model
+   ```
 
-1. Tạo file `src/PC_GateWay/.env` với `COREIOT_ACCESS_TOKEN` và `SERIAL_PORT` phù hợp (xem hướng dẫn chi tiết trong [src/PC_GateWay/README.md](src/PC_GateWay/README.md)).
-2. Khởi chạy Gateway:
-
+### C. Chạy hệ thống ở chế độ vận hành bình thường
 ```powershell
-cd src\PC_GateWay
-pip install -r requirements.txt
 python -m app.main
 ```
-
-3. Mở Local Web Dashboard tại `http://127.0.0.1:8000` hoặc theo dõi trực tiếp trên CoreIoT Dashboard.
+- Mở Local Web Dashboard tại: `http://127.0.0.1:8000`
+- Các lệnh nhanh trong terminal khi đang chạy: `ota`, `sim on`, `sim off`.
 
 ---
 
-## Nhóm tác giả & Phân công nhiệm vụ
+## 2. Công cụ Đo đạc & Lọc Log (`scripts/test_runner.py`)
 
-| Thành viên | Vai trò & Nhiệm vụ chính |
-| --- | --- |
-| **Phan Quốc Huy** | Xử lý phần cứng, phát triển firmware các node cảm biến (`grain_node`, `outdoor_node`), truyền thông không dây ESP-NOW (`EspNow_node`) và cơ chế cập nhật OTA trên thiết bị. |
-| **Nguyễn Duy Khánh** | Thiết kế và phát triển `PC_GateWay`, xây dựng pipeline xử lý/lưu trữ, giao tiếp với `EspNow_node` qua cáp USB/Serial và kết nối với CoreIoT Cloud. |
-| **Trương Đình Huấn** | Triển khai nền tảng CoreIoT (Dashboard, RuleChain, Notification), hỗ trợ thiết kế Local Dashboard và đồng bộ hai chiều giữa hai Dashboard. |
+Khi cần đo số liệu cho báo cáo, chạy `scripts/test_runner.py` **thay cho** `python -m app.main` để chỉ hiển thị log của đúng thành phần cần đo, tự tính bảng tóm tắt và lưu lại log thô.
+
+### Các cờ cấu hình
+| Cờ | Ý nghĩa | Ví dụ |
+| :--- | :--- | :--- |
+| `--mode <tên>` | Chế độ đo & lọc log (`rf`, `cmd`, `ota`, `ai`, `health`) — **bắt buộc** | `--mode rf` |
+| `--duration <giây>` | Tự động dừng sau N giây (bỏ qua = chạy tới khi bấm `Ctrl + C`) | `--duration 60` |
+| `--node <node_id>` | Chỉ thống kê & hiển thị cho 1 node cụ thể | `--node grain-01` |
+| `--dry-run` | Chạy giả lập nhanh không cần phần cứng/Serial/CoreIoT | `--dry-run` |
+
+### File kết quả tự động lưu
+Mỗi lần chạy xong, hệ thống tự lưu 2 file trong `src/PC_GateWay/logs/`:
+- `raw_<mode>_<timestamp>.log`: Toàn bộ log thô chưa lọc để đối chiếu.
+- `summary_<mode>_<timestamp>.txt`: Bảng tóm tắt số liệu cuối phiên.
+
+---
+
+## 3. Các phần cần đo đạc thực nghiệm
+
+### Test 1 — Truyền thông ESP-NOW & Tỷ lệ mất gói theo khoảng cách (`--mode rf`)
+- **Mục tiêu:** Đo số gói nhận được, số `sequence` bị nhảy/mất, gói trùng lặp và tỷ lệ nhận thành công (**PDR %**) ở nhiều mốc khoảng cách (ví dụ: `5m`, `13m`, `21m` xuyên tường, `28m`, `30m+`).
+- **Lệnh chạy (tại mỗi mốc khoảng cách, đo cố định 60s):**
+  ```powershell
+  python scripts/test_runner.py --mode rf --duration 60 --node grain-01
+  ```
+- **Lưu ý:** Giữ nguyên vị trí node trong suốt 60s; giữ lại đoạn log chứng minh lọc trùng `sequence` nếu có.
+
+### Test 2 — Mất Internet & Lưu đệm biên SQLite (`granary.db`) (`--mode health`)
+- **Mục tiêu:** Chứng minh khi mất Internet, Edge AI + Local Dashboard vẫn điều khiển quạt bình thường, toàn bộ telemetry được lưu đệm `100%` vào SQLite và tự `reconnect` MQTT khi có mạng lại.
+- **Cách thực hiện:**
+  1. Chạy theo dõi trạng thái kết nối:
+     ```powershell
+     python scripts/test_runner.py --mode health
+     ```
+  2. Ngắt Wi-Fi/mạng trên PC trong **5–10 phút** (lặp lại 3 lần), kiểm tra quạt vẫn chạy trên Local Dashboard.
+  3. Bật lại mạng, ghi thời gian `CoreIoT_CUC` tự `reconnect`.
+  4. Kiểm tra dữ liệu đã lưu đệm trong `data/granary.db`:
+     ```powershell
+     python tests/readDB.py
+     ```
+
+### Test 3 — Đánh giá Edge AI, 5 tình huống quyết định quạt & Unit Test (`--mode ai`)
+- **Đánh giá mô hình trên tập kiểm thử 1.600 mẫu (`Accuracy`, `MAE`, `R²`, `Precision/Recall/F1`, `Confusion Matrix`):**
+  ```powershell
+  python -m scripts.evaluate_ai_model
+  ```
+- **Thu log 5 tình huống quyết định quạt (SAFE, WARNING/DANGER ngoài trời khô, khóa ẩm khi ngoài trời ẩm hơn, xả nhiệt khẩn cấp `>= 38°C`/`40°C`, chuyển `MANUAL`):**
+  ```powershell
+  python scripts/test_runner.py --mode ai --node grain-01
+  ```
+
+### Test 4 — Độ trễ 2 chiều & Cảnh báo Notification (`--mode cmd`)
+- **Độ trễ lệnh điều khiển → `ACK` (`N = 20` lần từ CoreIoT Dashboard và/hoặc Local Dashboard, mục tiêu `< 1500 ms`):**
+  ```powershell
+  python scripts/test_runner.py --mode cmd --node grain-01
+  ```
+  *(Bấm bật/tắt quạt 20 lần rồi nhấn `Ctrl + C` để lấy `RTT min / avg / max (ms)` và tỷ lệ `ACK` thành công. Lưu ý: nếu retry theo `ttl_seconds = 5s`, RTT sẽ cộng thêm chu kỳ chờ 5s/lần; lệnh timeout cả 4 lần sau 20s không tính vào RTT.)*
+- **Độ trễ Cảm biến → CoreIoT Dashboard (`N = 30` gói, mục tiêu `< 2000 ms`):** Đối chiếu timestamp giữa lúc `PC_GateWay` nhận từ Serial/đẩy MQTT trong `logs/raw_*.log` và timestamp trên CoreIoT.
+- **RuleChain & Notification:** Gõ `sim on` trong terminal để ép vượt ngưỡng `DANGER` và chụp ảnh Notification trên CoreIoT.
+
+### Test 5 — Cập nhật Firmware OTA đa chặng (`--mode ota`)
+- **Mục tiêu:** Nạp file `.bin` qua chuỗi `CoreIoT → PC_GateWay → EspNow_node → grain-01` (**3 lần**, mục tiêu `< 120 s`).
+- **Lệnh chạy:**
+  ```powershell
+  python scripts/test_runner.py --mode ota
+  ```
+- Kích hoạt nạp OTA từ CoreIoT / Local Dashboard (hoặc gõ `ota`), ghi nhận tổng thời gian (`s`), kích thước / số chunk, tốc độ (`bytes/s`) và log version firmware trước/sau khi nạp.
+
+---
+
+## 4. Chạy kiểm thử tự động (`unittest`)
+
+Chạy toàn bộ 34 unit test cases của `PC_GateWay` (cô lập bằng SQLite tạm và mock, không cần phần cứng):
+
+```powershell
+cd src\PC_GateWay
+python -m unittest tests/test_unit_ai.py tests/test_unit_processing.py tests/test_unit_core.py tests/test_unit_storage.py tests/test_unit_dashboard_transform.py tests/test_unit_test_runner.py tests/test_coreiot_gateway.py tests/test_node_registry.py -v
+```
+Chi tiết từng file test xem thêm tại [src/PC_GateWay/tests/README.md](src/PC_GateWay/tests/README.md).
