@@ -45,7 +45,7 @@ Khi cần đo số liệu cho báo cáo, chạy `scripts/test_runner.py` **thay 
 | `--mode <tên>` | Chế độ đo & lọc log (`rf`, `cmd`, `ota`, `ai`, `health`) — **bắt buộc** | `--mode rf` |
 | `--duration <giây>` | Tự động dừng sau N giây (bỏ qua = chạy tới khi bấm `Ctrl + C`) | `--duration 60` |
 | `--node <node_id>` | Chỉ thống kê & hiển thị cho 1 node cụ thể | `--node grain-01` |
-| `--dry-run` | Chạy giả lập nhanh không cần phần cứng/Serial/CoreIoT | `--dry-run` |
+| `--dry-run` | Chạy giả lập không cần phần cứng (riêng `--mode ai --dry-run` chạy đủ 5 kịch bản qua `AIController` & `.pkl` thật) | `--mode ai --dry-run` |
 
 ### File kết quả tự động lưu
 Mỗi lần chạy xong, hệ thống tự lưu 2 file trong `src/PC_GateWay/logs/`:
@@ -65,15 +65,15 @@ Mỗi lần chạy xong, hệ thống tự lưu 2 file trong `src/PC_GateWay/log
 - **Lưu ý:** Giữ nguyên vị trí node trong suốt 60s; giữ lại đoạn log chứng minh lọc trùng `sequence` nếu có.
 
 ### Test 2 — Mất Internet & Lưu đệm biên SQLite (`granary.db`) (`--mode health`)
-- **Mục tiêu:** Chứng minh khi mất Internet, Edge AI + Local Dashboard vẫn điều khiển quạt bình thường, toàn bộ telemetry được lưu đệm `100%` vào SQLite và tự `reconnect` MQTT khi có mạng lại.
+- **Mục tiêu:** Chứng minh khi mất Internet, Edge AI + Local Dashboard vẫn điều khiển quạt bình thường, toàn bộ telemetry được lưu đệm `100%` vào SQLite, tự `reconnect` MQTT khi có mạng lại, và `HealthMonitor` phát hiện được node `OFFLINE`/`ONLINE` (`offline_timeout_s = 15s`).
 - **Cách thực hiện:**
   1. Chạy theo dõi trạng thái kết nối:
      ```powershell
      python scripts/test_runner.py --mode health
      ```
-  2. Ngắt Wi-Fi/mạng trên PC trong **5–10 phút** (lặp lại 3 lần), kiểm tra quạt vẫn chạy trên Local Dashboard.
-  3. Bật lại mạng, ghi thời gian `CoreIoT_CUC` tự `reconnect`.
-  4. Kiểm tra dữ liệu đã lưu đệm trong `data/granary.db`:
+  2. Ngắt Wi-Fi/mạng trên PC tối thiểu **1–5 phút** (để vượt `keepalive=60s` và kích hoạt mất kết nối MQTT), lặp lại 3 lần; kiểm tra quạt vẫn chạy trên Local Dashboard.
+  3. Bật lại mạng, `test_runner` tự đo thời gian `CloudCoreIoT` tự `reconnect` và số gói đã lưu đệm SQLite lúc offline trong `summary_health_*.txt`.
+  4. (Tùy chọn) Rút nguồn `grain-01` > 15s rồi cắm lại để ghi nhận chuyển trạng thái `OFFLINE <-> ONLINE` của `HealthMonitor`, và đối chiếu thêm bảng `telemetry` qua:
      ```powershell
      python tests/readDB.py
      ```
@@ -83,10 +83,11 @@ Mỗi lần chạy xong, hệ thống tự lưu 2 file trong `src/PC_GateWay/log
   ```powershell
   python -m scripts.evaluate_ai_model
   ```
-- **Thu log 5 tình huống quyết định quạt (SAFE, WARNING/DANGER ngoài trời khô, khóa ẩm khi ngoài trời ẩm hơn, xả nhiệt khẩn cấp `>= 38°C`/`40°C`, chuyển `MANUAL`):**
+- **Chạy tự động 5 tình huống quyết định quạt** (`SAFE`, `DANGER` + ngoài trời khô, khóa ẩm khi ngoài trời ẩm hơn, xả nhiệt khẩn cấp `>= 40°C`, chế độ `MANUAL` nhường quyền):
   ```powershell
-  python scripts/test_runner.py --mode ai --node grain-01
+  python scripts/test_runner.py --mode ai --dry-run
   ```
+  *(Hoặc dùng `python scripts/test_runner.py --mode ai --node grain-01` nếu muốn thu log trực tiếp từ phần cứng thật.)*
 
 ### Test 4 — Độ trễ 2 chiều & Cảnh báo Notification (`--mode cmd`)
 - **Độ trễ lệnh điều khiển → `ACK` (`N = 20` lần từ CoreIoT Dashboard và/hoặc Local Dashboard, mục tiêu `< 1500 ms`):**
