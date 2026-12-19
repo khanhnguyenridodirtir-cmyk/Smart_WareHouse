@@ -12,7 +12,7 @@ Nhánh này đóng gói **PC_GateWay** (Pipeline, SQLite, Edge AI, Local Web Das
    cd src\PC_GateWay
    copy .env.example .env
    ```
-3. Mở `.env` và điền `COREIOT_ACCESS_TOKEN` của bạn *(có thể để trống nếu chỉ muốn chạy Local Web Dashboard offline)*.
+3. Mở `.env` và điền `COREIOT_ACCESS_TOKEN` (lấy Access Token của Gateway Device trên `app.coreiot.io`, hoặc **để trống** nếu chỉ chạy Local Web Dashboard offline).
 
 ---
 
@@ -20,9 +20,10 @@ Nhánh này đóng gói **PC_GateWay** (Pipeline, SQLite, Edge AI, Local Web Das
 
 Do Docker Desktop trên Windows chạy trong WSL2 nên không đọc trực tiếp cổng `COMx`. Hệ thống sử dụng cầu nối nhẹ `scripts/serial_tcp_bridge.py` chạy bằng user thường:
 
-1. **Terminal 1 — Mở cầu nối Serial trên Windows** *(bỏ qua bước này nếu chưa cắm mạch ESP32 Gateway)*:
+1. **Terminal 1 — Cài `pyserial` (chỉ cần 1 lần) và mở cầu nối Serial trên Windows** *(bỏ qua bước này nếu chưa cắm mạch ESP32 Gateway)*:
    ```powershell
    cd src\PC_GateWay
+   pip install pyserial
    python scripts/serial_tcp_bridge.py
    ```
    *(Hoặc chỉ định rõ cổng COM: `python scripts/serial_tcp_bridge.py --port COM3`)*
