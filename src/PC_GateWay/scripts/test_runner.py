@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-SUPPORTED_MODES = ("rf", "cmd", "ota", "ai", "health")
+SUPPORTED_MODES = ("rf", "cmd", "ota", "ai", "health", "e2e")
 
 # Logger prefixes allowed on console for each measurement mode
 MODE_ALLOWED_LOGGERS: dict[str, tuple[str, ...]] = {
@@ -39,6 +39,13 @@ MODE_ALLOWED_LOGGERS: dict[str, tuple[str, ...]] = {
         "app.core.health_monitor",
         "app.cloud.core_iot_cuc",
         "app.cloud.cloud_core_iot",
+    ),
+    "e2e": (
+        "test_runner",
+        "app.cloud.cloud_core_iot",
+        "app.cloud.core_iot_cuc",
+        "app.cloud.command_rpc",
+        "app.core.command_manager",
     ),
 }
 
@@ -96,7 +103,7 @@ class MetricsCollector:
         self.cmd_sent_time: dict[str, float] = {}
         self.cmd_rtts_ms: list[float] = []
 
-        # OTA metrics
+        # OTA metrics (supports N sessions)
         self.ota_started_at: Optional[float] = None
         self.ota_finished_at: Optional[float] = None
         self.ota_total_bytes = 0
@@ -104,6 +111,20 @@ class MetricsCollector:
         self.ota_last_pct_milestone = -1
         self.ota_retries = 0
         self.ota_status = "N/A"
+        self.ota_current_node = ""
+        self.ota_current_file = ""
+        self.ota_current_md5 = ""
+        self.ota_sessions: list[dict[str, Any]] = []
+
+        # E2E CoreIoT metrics (Test 4)
+        self.e2e_tel_latencies_ms: list[float] = []
+        self.e2e_tel_pending: dict[int, float] = {}
+        self.e2e_rpc_sent = 0
+        self.e2e_rpc_acked = 0
+        self.e2e_rpc_failed = 0
+        self.e2e_rpc_latencies_ms: list[float] = []
+        self.e2e_rpc_local_rtts_ms: list[float] = []
+        self.e2e_rpc_pending: dict[str, tuple[float, float]] = {}  # cmd_id -> (t_rpc_rx, t_cmd_tx)
 
         # AI metrics
         self.ai_count = 0
@@ -115,6 +136,13 @@ class MetricsCollector:
         self.health_transitions = 0
         self.health_offline_events = 0
         self.health_online_events = 0
+        self.health_total_telemetry = 0
+        self.health_offline_telemetry_saved = 0
+        self.cloud_disconnect_count = 0
+        self.cloud_reconnect_count = 0
+        self.cloud_last_disconnect_ts: Optional[float] = None
+        self.cloud_downtimes_s: list[float] = []
+        self.health_event_logs: list[str] = []
 
     def record_rf_packet(self, node_id: str, seq: int, now: Optional[float] = None) -> tuple[float, int]:
         if self.node_filter and node_id != self.node_filter:
@@ -168,12 +196,109 @@ class MetricsCollector:
         self.ai_risk_counts[result.mold_risk_label] += 1
         self.ai_infer_times_ms.append(infer_ms)
 
-    def record_health_change(self, online: bool) -> None:
+    def record_health_change(self, online: bool, node_id: str = "") -> None:
         self.health_transitions += 1
+        ts = datetime.now().strftime("%H:%M:%S")
         if online:
             self.health_online_events += 1
+            if node_id:
+                self.health_event_logs.append(f"{ts} | NODE {node_id} -> ONLINE")
         else:
             self.health_offline_events += 1
+            if node_id:
+                self.health_event_logs.append(f"{ts} | NODE {node_id} -> OFFLINE")
+
+    def record_cloud_disconnect(self, now: Optional[float] = None) -> None:
+        ts_mono = now if now is not None else time.monotonic()
+        if self.cloud_last_disconnect_ts is None:
+            self.cloud_last_disconnect_ts = ts_mono
+            self.cloud_disconnect_count += 1
+            self.health_event_logs.append(f"{datetime.now().strftime('%H:%M:%S')} | CLOUD -> DISCONNECTED")
+
+    def record_cloud_reconnect(self, now: Optional[float] = None) -> Optional[float]:
+        ts_mono = now if now is not None else time.monotonic()
+        if self.cloud_last_disconnect_ts is None:
+            return None
+        downtime = ts_mono - self.cloud_last_disconnect_ts
+        self.cloud_last_disconnect_ts = None
+        self.cloud_reconnect_count += 1
+        self.cloud_downtimes_s.append(downtime)
+        self.health_event_logs.append(
+            f"{datetime.now().strftime('%H:%M:%S')} | CLOUD -> RECONNECTED (mất mạng {downtime:.2f}s)"
+        )
+        return downtime
+
+    def record_health_telemetry(self, cloud_connected: bool) -> None:
+        self.health_total_telemetry += 1
+        if not cloud_connected:
+            self.health_offline_telemetry_saved += 1
+
+    def record_ota_start(
+        self, node_id: str, firmware_path: str, size_bytes: int, total_chunks: int, md5_hash: str, now: Optional[float] = None
+    ) -> None:
+        self.ota_started_at = now if now is not None else time.monotonic()
+        self.ota_finished_at = None
+        self.ota_total_bytes = size_bytes
+        self.ota_total_chunks = total_chunks
+        self.ota_last_pct_milestone = -1
+        self.ota_retries = 0
+        self.ota_status = "RUNNING"
+        self.ota_current_node = node_id
+        self.ota_current_file = Path(firmware_path).name
+        self.ota_current_md5 = md5_hash
+
+    def record_ota_finish(self, status: str, now: Optional[float] = None) -> dict[str, Any]:
+        ts = now if now is not None else time.monotonic()
+        self.ota_finished_at = ts
+        self.ota_status = status
+        dur = (ts - self.ota_started_at) if self.ota_started_at is not None else 0.0
+        speed = (self.ota_total_bytes / dur) if dur > 0 else 0.0
+        session = {
+            "run": len(self.ota_sessions) + 1,
+            "node_id": self.ota_current_node,
+            "file": self.ota_current_file,
+            "size_bytes": self.ota_total_bytes,
+            "chunks": self.ota_total_chunks,
+            "md5": self.ota_current_md5,
+            "retries": self.ota_retries,
+            "status": status,
+            "duration_s": dur,
+            "speed_bps": speed,
+        }
+        self.ota_sessions.append(session)
+        return session
+
+    def record_e2e_tel_pub(self, mid: int, now: Optional[float] = None) -> None:
+        self.e2e_tel_pending[mid] = now if now is not None else time.monotonic()
+
+    def record_e2e_tel_puback(self, mid: int, now: Optional[float] = None) -> Optional[float]:
+        sent_ts = self.e2e_tel_pending.pop(mid, None)
+        if sent_ts is None:
+            return None
+        lat_ms = ((now if now is not None else time.monotonic()) - sent_ts) * 1000.0
+        self.e2e_tel_latencies_ms.append(lat_ms)
+        return lat_ms
+
+    def record_e2e_rpc_cmd(self, command_id: str, t_rpc_rx: float, t_cmd_tx: Optional[float] = None) -> None:
+        self.e2e_rpc_sent += 1
+        self.e2e_rpc_pending[command_id] = (t_rpc_rx, t_cmd_tx if t_cmd_tx is not None else t_rpc_rx)
+
+    def record_e2e_rpc_ack(self, command_id: str, now: Optional[float] = None) -> Optional[tuple[float, float]]:
+        pair = self.e2e_rpc_pending.pop(command_id, None)
+        if pair is None:
+            return None
+        ts = now if now is not None else time.monotonic()
+        t_rpc_rx, t_cmd_tx = pair
+        e2e_ms = (ts - t_rpc_rx) * 1000.0
+        local_ms = (ts - t_cmd_tx) * 1000.0
+        self.e2e_rpc_acked += 1
+        self.e2e_rpc_latencies_ms.append(e2e_ms)
+        self.e2e_rpc_local_rtts_ms.append(local_ms)
+        return e2e_ms, local_ms
+
+    def record_e2e_rpc_fail(self, command_id: str) -> None:
+        if self.e2e_rpc_pending.pop(command_id, None) is not None:
+            self.e2e_rpc_failed += 1
 
     def build_summary(self) -> str:
         elapsed = time.monotonic() - self.started_at
@@ -211,18 +336,59 @@ class MetricsCollector:
                 f"RTT min / avg / max (ms)  : {rtt_min:.2f} / {rtt_avg:.2f} / {rtt_max:.2f}",
             ])
         elif self.mode == "ota":
-            dur = (
-                (self.ota_finished_at or time.monotonic()) - self.ota_started_at
-                if self.ota_started_at is not None
-                else 0.0
-            )
-            speed = (self.ota_total_bytes / dur) if dur > 0 else 0.0
+            if self.ota_sessions:
+                durs = [s["duration_s"] for s in self.ota_sessions]
+                avg_d = sum(durs) / len(durs)
+                min_d = min(durs)
+                max_d = max(durs)
+                lines.extend([
+                    f"Số lần nạp OTA hoàn tất   : {len(self.ota_sessions)}",
+                    f"Thời gian nạp TB / Min/Max: {avg_d:.2f} / {min_d:.2f} / {max_d:.2f} s",
+                    "Chi tiết từng lần nạp:",
+                ])
+                for s in self.ota_sessions:
+                    lines.append(
+                        f"  - Lần {s['run']}: node={s['node_id']} | file={s['file']} ({s['size_bytes']}B, {s['chunks']} chunks) "
+                        f"| time={s['duration_s']:.2f}s | speed={s['speed_bps']:.1f} B/s | retry={s['retries']} | status={s['status']} | md5={s['md5'][:10]}..."
+                    )
+            else:
+                dur = (
+                    (self.ota_finished_at or time.monotonic()) - self.ota_started_at
+                    if self.ota_started_at is not None
+                    else 0.0
+                )
+                speed = (self.ota_total_bytes / dur) if dur > 0 else 0.0
+                lines.extend([
+                    f"Trạng thái OTA            : {self.ota_status}",
+                    f"Kích thước firmware       : {self.ota_total_bytes} bytes ({self.ota_total_chunks} chunks)",
+                    f"Số lần retry/fail         : {self.ota_retries}",
+                    f"Tổng thời gian nạp        : {dur:.2f} s",
+                    f"Tốc độ trung bình         : {speed:.1f} bytes/s",
+                ])
+        elif self.mode == "e2e":
+            if self.e2e_tel_latencies_ms:
+                t_min = min(self.e2e_tel_latencies_ms)
+                t_avg = sum(self.e2e_tel_latencies_ms) / len(self.e2e_tel_latencies_ms)
+                t_max = max(self.e2e_tel_latencies_ms)
+            else:
+                t_min = t_avg = t_max = 0.0
+
+            rpc_rate = (self.e2e_rpc_acked / self.e2e_rpc_sent * 100.0) if self.e2e_rpc_sent > 0 else 0.0
+            if self.e2e_rpc_latencies_ms:
+                r_min = min(self.e2e_rpc_latencies_ms)
+                r_avg = sum(self.e2e_rpc_latencies_ms) / len(self.e2e_rpc_latencies_ms)
+                r_max = max(self.e2e_rpc_latencies_ms)
+                l_avg = sum(self.e2e_rpc_local_rtts_ms) / len(self.e2e_rpc_local_rtts_ms)
+            else:
+                r_min = r_avg = r_max = l_avg = 0.0
+
             lines.extend([
-                f"Trạng thái OTA            : {self.ota_status}",
-                f"Kích thước firmware       : {self.ota_total_bytes} bytes ({self.ota_total_chunks} chunks)",
-                f"Số lần retry/fail         : {self.ota_retries}",
-                f"Tổng thời gian nạp        : {dur:.2f} s",
-                f"Tốc độ trung bình         : {speed:.1f} bytes/s",
+                f"[Telemetry -> CoreIoT PUBACK] Số mẫu (N) : {len(self.e2e_tel_latencies_ms)}",
+                f"[Telemetry -> CoreIoT PUBACK] Min/Avg/Max: {t_min:.2f} / {t_avg:.2f} / {t_max:.2f} ms",
+                "------------------------------------------------------------",
+                f"[CoreIoT RPC -> Quạt ACK]     Số lệnh    : {self.e2e_rpc_sent} (ACK: {self.e2e_rpc_acked}, Fail: {self.e2e_rpc_failed}, Rate: {rpc_rate:.2f}%)",
+                f"[CoreIoT RPC -> Quạt ACK]     Min/Avg/Max: {r_min:.2f} / {r_avg:.2f} / {r_max:.2f} ms",
+                f"[Chặng cục bộ Gateway <-> Node] Avg RTT  : {l_avg:.2f} ms",
             ])
         elif self.mode == "ai":
             avg_ms = (
@@ -237,11 +403,22 @@ class MetricsCollector:
                 f"Thời gian suy luận avg/max: {avg_ms:.2f} / {max_ms:.2f} ms",
             ])
         elif self.mode == "health":
+            avg_down = (
+                sum(self.cloud_downtimes_s) / len(self.cloud_downtimes_s)
+                if self.cloud_downtimes_s
+                else 0.0
+            )
             lines.extend([
-                f"Tổng số lần đổi trạng thái: {self.health_transitions}",
-                f"Số lần mất kết nối OFFLINE: {self.health_offline_events}",
-                f"Số lần khôi phục ONLINE   : {self.health_online_events}",
+                f"Tổng gói telemetry nhận   : {self.health_total_telemetry}",
+                f"Lưu đệm SQLite khi offline: {self.health_offline_telemetry_saved}",
+                f"Số lần mất kết nối Cloud  : {self.cloud_disconnect_count}",
+                f"Số lần reconnect Cloud    : {self.cloud_reconnect_count} (TB mất mạng: {avg_down:.2f} s)",
+                f"Node đổi trạng thái       : {self.health_transitions} (OFFLINE: {self.health_offline_events} | ONLINE: {self.health_online_events})",
             ])
+            if self.health_event_logs:
+                lines.append("Nhật ký chuyển trạng thái :")
+                for ev in self.health_event_logs:
+                    lines.append(f"  - {ev}")
 
         lines.append("============================================================")
         return "\n".join(lines)
@@ -287,6 +464,7 @@ def attach_measurement_wrappers(
     command_manager: Any,
     ota_manager: Any,
     ai_controller: Any,
+    coreiot_cuc: Any = None,
 ) -> None:
     """Gắn wrapper/hook nhẹ lên các module hiện có mà không sửa logic gốc."""
     dispatcher = pipeline.dispatcher
@@ -384,17 +562,19 @@ def attach_measurement_wrappers(
         def wrapped_start(node_id: str, firmware_path: str):
             ok = orig_start(node_id, firmware_path)
             if ok:
-                collector.ota_started_at = time.monotonic()
-                collector.ota_total_chunks = int(getattr(ota_manager, "total_chunks", 0) or 0)
+                chunks = int(getattr(ota_manager, "total_chunks", 0) or 0)
                 fw = Path(firmware_path)
-                collector.ota_total_bytes = fw.stat().st_size if fw.is_file() else 0
-                collector.ota_status = "RUNNING"
+                size_b = fw.stat().st_size if fw.is_file() else 0
+                md5_h = str(getattr(ota_manager, "md5_hash", "") or "")
+                collector.record_ota_start(node_id, firmware_path, size_b, chunks, md5_h)
                 runner_logger.info(
-                    "[OTA] START node=%s | file=%s | size=%d bytes | chunks=%d",
+                    "[OTA] START #%d node=%s | file=%s | size=%d bytes | chunks=%d | md5=%s",
+                    len(collector.ota_sessions) + 1,
                     node_id,
-                    firmware_path,
-                    collector.ota_total_bytes,
-                    collector.ota_total_chunks,
+                    fw.name,
+                    size_b,
+                    chunks,
+                    md5_h,
                 )
             return ok
 
@@ -409,13 +589,23 @@ def attach_measurement_wrappers(
                 collector.ota_last_pct_milestone = milestone
                 runner_logger.info("[OTA] PROGRESS %d%% (%d/%d chunks)", milestone, idx, total)
             if not getattr(ota_manager, "is_busy", True):
-                collector.ota_finished_at = time.monotonic()
-                collector.ota_status = str(getattr(ota_manager, "last_result", "DONE") or "DONE")
-                runner_logger.info("[OTA] FINISHED status=%s", collector.ota_status)
+                status = str(getattr(ota_manager, "last_result", "DONE") or "DONE")
+                sess = collector.record_ota_finish(status)
+                runner_logger.info(
+                    "[OTA] FINISHED #%d status=%s | time=%.2fs | speed=%.1f B/s | retries=%d | md5=%s",
+                    sess["run"],
+                    status,
+                    sess["duration_s"],
+                    sess["speed_bps"],
+                    sess["retries"],
+                    sess["md5"],
+                )
 
         def wrapped_on_fail(failed):
             if failed:
                 collector.ota_retries += len(failed)
+                if collector.ota_status == "RUNNING" and not getattr(ota_manager, "is_busy", True):
+                    collector.record_ota_finish(str(getattr(ota_manager, "last_result", "FAILED") or "FAILED"))
             return orig_on_fail(failed)
 
         ota_manager.start_ota = wrapped_start
@@ -458,15 +648,130 @@ def attach_measurement_wrappers(
 
     elif mode == "health":
         def on_status_changed(event: dict[str, Any]) -> None:
+            node_id = str(event.get("node_id", ""))
             online = bool(event.get("online", False))
-            collector.record_health_change(online)
+            collector.record_health_change(online, node_id=node_id)
             runner_logger.info(
                 "[HEALTH] node=%s -> %s",
-                event.get("node_id"),
+                node_id,
                 "ONLINE" if online else "OFFLINE",
             )
 
+        def on_health_telemetry(event: dict[str, Any]) -> None:
+            telemetry = event.get("telemetry")
+            if telemetry is None:
+                return
+            if collector.node_filter and telemetry.device_id != collector.node_filter:
+                return
+            cloud_ok = bool(coreiot_cuc.cloud.is_connected()) if (coreiot_cuc and hasattr(coreiot_cuc, "cloud")) else True
+            collector.record_health_telemetry(cloud_connected=cloud_ok)
+
         dispatcher.register("node_status_changed", on_status_changed)
+        dispatcher.register("telemetry_received", on_health_telemetry)
+
+        if coreiot_cuc is not None and hasattr(coreiot_cuc, "cloud"):
+            cloud = coreiot_cuc.cloud
+            orig_on_connect = cloud._on_connect
+            orig_on_disconnect = cloud._on_disconnect
+
+            def wrapped_on_connect(client, userdata, flags, reason_code, properties=None):
+                orig_on_connect(client, userdata, flags, reason_code, properties)
+                if cloud.is_connected():
+                    downtime = collector.record_cloud_reconnect()
+                    if downtime is not None:
+                        runner_logger.info("[HEALTH] Cloud RECONNECTED (sau %.2fs)", downtime)
+
+            def wrapped_on_disconnect(client, userdata, flags, reason_code, properties=None):
+                orig_on_disconnect(client, userdata, flags, reason_code, properties)
+                collector.record_cloud_disconnect()
+                runner_logger.warning("[HEALTH] Cloud DISCONNECTED (code=%s)", reason_code)
+
+            cloud._on_connect = wrapped_on_connect
+            cloud._on_disconnect = wrapped_on_disconnect
+            cloud._client.on_connect = wrapped_on_connect
+            cloud._client.on_disconnect = wrapped_on_disconnect
+
+    elif mode == "e2e":
+        if coreiot_cuc is not None and hasattr(coreiot_cuc, "cloud"):
+            cloud = coreiot_cuc.cloud
+            orig_client_pub = cloud._client.publish
+            orig_on_pub = getattr(cloud._client, "on_publish", None)
+            orig_on_msg = cloud._on_message
+            rpc_rx_state: dict[str, Optional[float]] = {"last_ts": None}
+
+            def wrapped_client_publish(topic, payload=None, qos=0, retain=False, properties=None):
+                t_pub = time.monotonic()
+                info = orig_client_pub(topic, payload, qos=qos, retain=retain, properties=properties)
+                if "telemetry" in str(topic) and getattr(info, "mid", None) is not None:
+                    collector.record_e2e_tel_pub(info.mid, now=t_pub)
+                return info
+
+            def wrapped_on_publish(client, userdata, mid, reason_code=None, properties=None):
+                lat_ms = collector.record_e2e_tel_puback(mid)
+                if lat_ms is not None:
+                    runner_logger.info(
+                        "[E2E-TEL] PUBACK mid=%s | latency=%.2fms (N=%d)",
+                        mid,
+                        lat_ms,
+                        len(collector.e2e_tel_latencies_ms),
+                    )
+                if orig_on_pub is not None:
+                    orig_on_pub(client, userdata, mid, reason_code, properties)
+
+            def wrapped_on_message(client, userdata, msg):
+                if "rpc" in str(getattr(msg, "topic", "")):
+                    rpc_rx_state["last_ts"] = time.monotonic()
+                return orig_on_msg(client, userdata, msg)
+
+            cloud._client.publish = wrapped_client_publish
+            cloud._client.on_publish = wrapped_on_publish
+            cloud._on_message = wrapped_on_message
+            cloud._client.on_message = wrapped_on_message
+
+            orig_send = command_manager.send_command
+            orig_timeouts = command_manager.process_timeouts
+
+            def wrapped_e2e_send(target_node_id, action, parameters=None, source="gateway_local", ttl_seconds=None):
+                t_rx = rpc_rx_state["last_ts"]
+                cmd = orig_send(target_node_id, action, parameters=parameters, source=source, ttl_seconds=ttl_seconds)
+                is_coreiot_rpc = (source == "coreiot_rpc") or (
+                    isinstance(parameters, dict) and "CoreIoT RPC" in str(parameters.get("reason", ""))
+                )
+                if cmd is not None and is_coreiot_rpc:
+                    if not collector.node_filter or target_node_id == collector.node_filter:
+                        t_tx = time.monotonic()
+                        collector.record_e2e_rpc_cmd(cmd.command_id, t_rpc_rx=t_rx or t_tx, t_cmd_tx=t_tx)
+                        rpc_rx_state["last_ts"] = None
+                        runner_logger.info(
+                            "[E2E-RPC] TX id=%s | node=%s | action=%s",
+                            cmd.command_id,
+                            target_node_id,
+                            action,
+                        )
+                return cmd
+
+            def on_e2e_ack(ack):
+                res = collector.record_e2e_rpc_ack(ack.command_id)
+                if res is not None:
+                    e2e_ms, local_ms = res
+                    runner_logger.info(
+                        "[E2E-RPC] ACK id=%s | node=%s | E2E=%.2fms | local_RTT=%.2fms (N=%d)",
+                        ack.command_id,
+                        ack.target_node_id,
+                        e2e_ms,
+                        local_ms,
+                        collector.e2e_rpc_acked,
+                    )
+
+            def wrapped_e2e_timeouts():
+                failed = orig_timeouts()
+                for c in failed:
+                    collector.record_e2e_rpc_fail(c.command_id)
+                return failed
+
+            command_manager.send_command = wrapped_e2e_send
+            command_manager.process_timeouts = wrapped_e2e_timeouts
+            dispatcher.register("command_ack_received", on_e2e_ack)
 
 
 def run_dry_simulation(mode: str, collector: MetricsCollector, runner_logger: logging.Logger) -> None:
@@ -488,36 +793,91 @@ def run_dry_simulation(mode: str, collector: MetricsCollector, runner_logger: lo
         rtt = collector.record_cmd_ack("cmd-demo-1")
         runner_logger.info("[CMD] ACK id=cmd-demo-1 | status=acknowledged | RTT=%.2fms", rtt or 0.0)
     elif mode == "ota":
-        collector.ota_started_at = time.monotonic()
-        collector.ota_total_bytes = 20480
-        collector.ota_total_chunks = 20
-        runner_logger.info("[OTA] START node=grain-01 | size=20480 bytes | chunks=20")
-        time.sleep(0.1)
-        collector.ota_finished_at = time.monotonic()
-        collector.ota_status = "DONE"
-        runner_logger.info("[OTA] PROGRESS 100%% (20/20 chunks) | status=DONE")
+        for run_idx in range(1, 4):
+            collector.record_ota_start("grain-01", "grain_v2.bin", 720656, 3754, "3eec4f7d3b2af82f31278a4e7f1a9d60")
+            runner_logger.info("[OTA] START #%d node=grain-01 | size=720656 bytes | chunks=3754", run_idx)
+            time.sleep(0.05)
+            sess = collector.record_ota_finish("completed")
+            runner_logger.info("[OTA] FINISHED #%d status=completed | time=%.2fs", run_idx, sess["duration_s"])
+    elif mode == "e2e":
+        for mid in (101, 102, 103):
+            collector.record_e2e_tel_pub(mid, now=time.monotonic())
+            time.sleep(0.04)
+            lat = collector.record_e2e_tel_puback(mid)
+            runner_logger.info("[E2E-TEL] PUBACK mid=%d | latency=%.2fms", mid, lat or 0.0)
+        for cid in ("cmd-e2e-1", "cmd-e2e-2"):
+            t_rx = time.monotonic()
+            collector.record_e2e_rpc_cmd(cid, t_rpc_rx=t_rx, t_cmd_tx=t_rx + 0.005)
+            time.sleep(0.03)
+            res = collector.record_e2e_rpc_ack(cid)
+            if res is not None:
+                runner_logger.info("[E2E-RPC] ACK id=%s | E2E=%.2fms | local_RTT=%.2fms", cid, res[0], res[1])
     elif mode == "ai":
-        from app.ai.predictor import MoldPredictor
+        from app.ai.controller import AIController
+        from app.core import DataflowTraffic, Dispatcher
+        from app.models.telemetry import GrainTelemetry, OutdoorTelemetry
 
-        predictor = MoldPredictor()
-        t0 = time.perf_counter()
-        risk, ssl = predictor.predict(34.0, 82.0, 36.5, 1100.0, 0.2)
-        infer_ms = (time.perf_counter() - t0) * 1000.0
+        sent_cmds: list[tuple[str, str, Any]] = []
 
-        class _MockRes:
-            node_id = "grain-01"
-            mold_risk_label = {0: "SAFE", 1: "WARNING", 2: "DANGER"}[risk]
-            mold_risk_level = risk
-            ssl_days = ssl
+        class _MockCmdMgr:
+            def send_command(self, target_node_id, action, parameters=None, source="ai_auto", ttl_seconds=None):
+                sent_cmds.append((target_node_id, action, parameters))
+                return object()
 
-        collector.record_ai_result(_MockRes(), infer_ms)
-        runner_logger.info(
-            "[AI] node=grain-01 | risk=%s (%d) | SSL=%.1fd | infer=%.2fms",
-            _MockRes.mold_risk_label,
-            risk,
-            ssl,
-            infer_ms,
+        dispatcher = Dispatcher()
+        traffic = DataflowTraffic(default_manual_hold_s=120)
+        ai_ctrl = AIController(
+            command_manager=_MockCmdMgr(),
+            dispatcher=dispatcher,
+            fan_cooldown_s=0,
+            dataflow_traffic=traffic,
         )
+
+        orig_predict = ai_ctrl.predictor.predict
+
+        def timed_predict(*args, **kwargs):
+            t0 = time.perf_counter()
+            out = orig_predict(*args, **kwargs)
+            collector.ai_last_infer_ms = (time.perf_counter() - t0) * 1000.0
+            return out
+
+        ai_ctrl.predictor.predict = timed_predict
+
+        scenarios = [
+            ("1. SAFE (Kho an toàn)", (25.0, 50.0), (26.0, 55.0, 26.5, 320.0, "OFF"), False),
+            ("2. DANGER + Ngoài trời khô", (26.0, 45.0), (35.0, 89.0, 37.5, 1900.0, "OFF"), False),
+            ("3. Khóa ẩm (Ngoài trời ẩm hơn)", (33.0, 90.0), (31.0, 78.0, 32.0, 950.0, "OFF"), False),
+            ("4. Xả nhiệt khẩn cấp (>=40°C)", (32.0, 85.0), (41.0, 60.0, 42.0, 900.0, "OFF"), False),
+            ("5. Chế độ MANUAL (Nhường quyền)", (26.0, 45.0), (35.0, 89.0, 37.5, 1900.0, "OFF"), True),
+        ]
+
+        for idx, (label, (t_out, rh_out), (t_air, rh_in, t_obj, aq, fan_st), is_manual) in enumerate(scenarios, 1):
+            sent_cmds.clear()
+            if is_manual:
+                traffic.request_manual_override("grain-01", duration_s=120)
+            else:
+                traffic.clear_manual_override("grain-01")
+
+            ts = datetime.now(timezone.utc).isoformat()
+            ai_ctrl.on_telemetry({"telemetry": OutdoorTelemetry(device_id="outdoor-01", timestamp=ts, temperature_out=t_out, humidity_out=rh_out)})
+            ai_ctrl.on_telemetry({"telemetry": GrainTelemetry(device_id="grain-01", timestamp=ts, temperature=t_air, humidity=rh_in, temperature_object=t_obj, air_quality=aq, fan_status=fan_st)})
+
+            res = ai_ctrl.latest_results["grain-01"]
+            collector.record_ai_result(res, collector.ai_last_infer_ms)
+            fan_cmds = [c for c in sent_cmds if c[1] == "fan.set"]
+            runner_logger.info(
+                "[AI] %s | risk=%s | SSL=%.1fd | EMC=%.2f%% | AH=%.2f/%.2f | fan_rec=%s | fan_tx=%d | infer=%.2fms | %s",
+                label,
+                res.mold_risk_label,
+                res.ssl_days,
+                res.emc,
+                res.ah_in,
+                res.ah_out or 0.0,
+                "ON" if res.fan_recommended else "OFF",
+                len(fan_cmds),
+                collector.ai_last_infer_ms,
+                res.reason,
+            )
     elif mode == "health":
         collector.record_health_change(False)
         runner_logger.info("[HEALTH] node=grain-01 -> OFFLINE")
@@ -562,6 +922,7 @@ def main() -> None:
             command_manager=command_manager,
             ota_manager=ota_manager,
             ai_controller=ai_controller,
+            coreiot_cuc=coreiot_cuc,
         )
 
         runner_logger.info(

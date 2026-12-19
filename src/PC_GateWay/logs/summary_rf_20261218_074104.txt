@@ -1,0 +1,11 @@
+============================================================
+BẢNG TÓM TẮT ĐO ĐẠC - MODE: RF
+Thời gian chạy: 154.39 s | Node lọc: grain-01
+------------------------------------------------------------
+Tổng gói hợp lệ nhận được : 10
+Số sequence bị nhảy/mất   : 19
+Gói trùng lặp (duplicate) : 0
+Gói JSON lỗi (dropped)    : 0
+Dòng text Serial (bỏ qua) : 9
+Tỷ lệ nhận thành công PDR : 34.48%
+============================================================

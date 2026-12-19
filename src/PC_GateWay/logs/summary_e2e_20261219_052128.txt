@@ -1,0 +1,11 @@
+============================================================
+BẢNG TÓM TẮT ĐO ĐẠC - MODE: E2E
+Thời gian chạy: 151.95 s | Node lọc: grain-01
+------------------------------------------------------------
+[Telemetry -> CoreIoT PUBACK] Số mẫu (N) : 98
+[Telemetry -> CoreIoT PUBACK] Min/Avg/Max: 47.00 / 73.19 / 125.00 ms
+------------------------------------------------------------
+[CoreIoT RPC -> Quạt ACK]     Số lệnh    : 0 (ACK: 0, Fail: 0, Rate: 0.00%)
+[CoreIoT RPC -> Quạt ACK]     Min/Avg/Max: 0.00 / 0.00 / 0.00 ms
+[Chặng cục bộ Gateway <-> Node] Avg RTT  : 0.00 ms
+============================================================

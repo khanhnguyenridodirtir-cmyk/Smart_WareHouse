@@ -100,6 +100,44 @@ class TestMetricsCollector(unittest.TestCase):
         self.assertEqual(collector.cmd_acked, 1)
         self.assertEqual(len(collector.cmd_rtts_ms), 1)
 
+    def test_health_detailed_summary(self):
+        c = MetricsCollector("health")
+        c.record_cloud_disconnect(now=100.0)
+        c.record_health_telemetry(cloud_connected=False)
+        c.record_health_telemetry(cloud_connected=False)
+        downtime = c.record_cloud_reconnect(now=145.5)
+        c.record_health_change(False, node_id="grain-01")
+        c.record_health_change(True, node_id="grain-01")
+
+        self.assertAlmostEqual(downtime, 45.5, places=2)
+        summary = c.build_summary()
+        self.assertIn("Lưu đệm SQLite khi offline: 2", summary)
+        self.assertIn("Số lần mất kết nối Cloud  : 1", summary)
+        self.assertIn("45.50 s", summary)
+        self.assertIn("NODE grain-01 -> OFFLINE", summary)
+
+    def test_e2e_and_multi_ota_summaries(self):
+        c_e2e = MetricsCollector("e2e")
+        c_e2e.record_e2e_tel_pub(1, now=10.0)
+        lat = c_e2e.record_e2e_tel_puback(1, now=10.25)
+        self.assertAlmostEqual(lat, 250.0, places=2)
+        c_e2e.record_e2e_rpc_cmd("cmd-1", t_rpc_rx=20.0, t_cmd_tx=20.01)
+        e2e_ms, local_ms = c_e2e.record_e2e_rpc_ack("cmd-1", now=20.06)
+        self.assertAlmostEqual(e2e_ms, 60.0, places=2)
+        self.assertAlmostEqual(local_ms, 50.0, places=2)
+        s_e2e = c_e2e.build_summary()
+        self.assertIn("250.00 / 250.00 / 250.00 ms", s_e2e)
+        self.assertIn("Rate: 100.00%", s_e2e)
+
+        c_ota = MetricsCollector("ota")
+        c_ota.record_ota_start("grain-01", "fw.bin", 1000, 10, "abcdef123456", now=100.0)
+        c_ota.record_ota_finish("completed", now=150.0)
+        c_ota.record_ota_start("grain-01", "fw.bin", 1000, 10, "abcdef123456", now=200.0)
+        c_ota.record_ota_finish("completed", now=260.0)
+        s_ota = c_ota.build_summary()
+        self.assertIn("Số lần nạp OTA hoàn tất   : 2", s_ota)
+        self.assertIn("55.00 / 50.00 / 60.00 s", s_ota)
+
 
 if __name__ == "__main__":
     unittest.main()

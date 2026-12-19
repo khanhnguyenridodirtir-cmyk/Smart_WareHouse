@@ -1,0 +1,12 @@
+============================================================
+BẢNG TÓM TẮT ĐO ĐẠC - MODE: HEALTH
+Thời gian chạy: 5.75 s | Node lọc: ALL
+------------------------------------------------------------
+Tổng gói telemetry nhận   : 0
+Lưu đệm SQLite khi offline: 0
+Số lần mất kết nối Cloud  : 1
+Số lần reconnect Cloud    : 0 (TB mất mạng: 0.00 s)
+Node đổi trạng thái       : 0 (OFFLINE: 0 | ONLINE: 0)
+Nhật ký chuyển trạng thái :
+  - 13:56:46 | CLOUD -> DISCONNECTED
+============================================================
