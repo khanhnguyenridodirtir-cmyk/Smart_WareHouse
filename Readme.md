@@ -274,18 +274,15 @@ python -m app.main
 
 5. Mở Local Web Dashboard tại `http://127.0.0.1:8000` hoặc theo dõi trực tiếp trên CoreIoT Dashboard.
 
-### 3. Kiểm thử & Đo đạc nhanh (`PC_GateWay`)
+> **Chạy bằng Docker (cô lập môi trường):** Nếu muốn chạy `PC_GateWay` bằng Docker mà không cần cài Python/thư viện thủ công, hãy chuyển sang nhánh `docker` (`git checkout docker`) và làm theo hướng dẫn trong `Readme.md` của nhánh đó.
 
-```powershell
-# Chạy toàn bộ 36 unit test cases
-python -m unittest tests/test_unit_ai.py tests/test_unit_processing.py tests/test_unit_core.py tests/test_unit_storage.py tests/test_unit_dashboard_transform.py tests/test_unit_test_runner.py tests/test_coreiot_gateway.py tests/test_node_registry.py -v
+### 3. Kiểm thử & Đo đạc (`PC_GateWay`)
 
-# Đánh giá độ chính xác mô hình Edge AI (1.600 mẫu)
-python -m scripts.evaluate_ai_model
-
-# Chạy công cụ lọc log & đo đạc (rf | cmd | ota | ai | health | e2e)
-python scripts/test_runner.py --mode ai --dry-run
-```
+- **Chạy kiểm thử tự động (`unittest`):**
+  ```powershell
+  python -m unittest tests/test_unit_ai.py tests/test_unit_processing.py tests/test_unit_core.py tests/test_unit_storage.py tests/test_unit_dashboard_transform.py tests/test_unit_test_runner.py tests/test_coreiot_gateway.py tests/test_node_registry.py -v
+  ```
+- **Đo đạc thực nghiệm & lọc log (`test_runner.py`, đánh giá AI):** Chuyển sang nhánh `RUN_MAKE_DATA` (`git checkout RUN_MAKE_DATA`) và xem hướng dẫn chi tiết các bài đo Test 1 → Test 5 trong `Readme.md` của nhánh đó.
 
 ---
 
