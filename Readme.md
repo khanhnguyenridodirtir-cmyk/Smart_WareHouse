@@ -256,9 +256,15 @@ pip install -r requirements.txt
 copy .env.example .env
 ```
 
-Mở `src\PC_GateWay\.env` và điền `COREIOT_ACCESS_TOKEN` của Gateway trên CoreIoT cùng `SERIAL_PORT` (ví dụ `COM3`) đúng với cổng USB đang cắm ESP32 Gateway.
+Mở `src\PC_GateWay\.env` và điền `COREIOT_ACCESS_TOKEN` của Gateway trên `app.coreiot.io` *(có thể để trống nếu chỉ chạy Local Web Dashboard offline)*; `SERIAL_PORT` để `auto` (tự dò cổng USB ESP32) hoặc chỉ định rõ `COM3`.
 
-3. Khởi chạy PC Gateway:
+3. (Nếu chưa có file model `.pkl` trong `data/models/`) Train mô hình Edge AI:
+
+```powershell
+python -m scripts.train_ai_model
+```
+
+4. Khởi chạy PC Gateway:
 
 ```powershell
 python -m app.main
@@ -266,7 +272,20 @@ python -m app.main
 
 *(Hoặc chạy nhanh không cần kích hoạt môi trường: `.\.venv\Scripts\python.exe -m app.main`)*
 
-4. Mở Local Web Dashboard tại `http://127.0.0.1:8000` hoặc theo dõi trực tiếp trên CoreIoT Dashboard.
+5. Mở Local Web Dashboard tại `http://127.0.0.1:8000` hoặc theo dõi trực tiếp trên CoreIoT Dashboard.
+
+### 3. Kiểm thử & Đo đạc nhanh (`PC_GateWay`)
+
+```powershell
+# Chạy toàn bộ 36 unit test cases
+python -m unittest tests/test_unit_ai.py tests/test_unit_processing.py tests/test_unit_core.py tests/test_unit_storage.py tests/test_unit_dashboard_transform.py tests/test_unit_test_runner.py tests/test_coreiot_gateway.py tests/test_node_registry.py -v
+
+# Đánh giá độ chính xác mô hình Edge AI (1.600 mẫu)
+python -m scripts.evaluate_ai_model
+
+# Chạy công cụ lọc log & đo đạc (rf | cmd | ota | ai | health | e2e)
+python scripts/test_runner.py --mode ai --dry-run
+```
 
 ---
 
