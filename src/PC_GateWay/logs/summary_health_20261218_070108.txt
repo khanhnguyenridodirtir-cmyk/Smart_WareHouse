@@ -1,0 +1,21 @@
+============================================================
+BẢNG TÓM TẮT ĐO ĐẠC - MODE: HEALTH
+Thời gian chạy: 257.09 s | Node lọc: ALL
+------------------------------------------------------------
+Tổng gói telemetry nhận   : 46
+Lưu đệm SQLite khi offline: 14
+Số lần mất kết nối Cloud  : 4
+Số lần reconnect Cloud    : 3 (TB mất mạng: 30.27 s)
+Node đổi trạng thái       : 3 (OFFLINE: 2 | ONLINE: 1)
+Nhật ký chuyển trạng thái :
+  - 13:57:08 | NODE outdoor-01 -> OFFLINE
+  - 13:57:26 | CLOUD -> DISCONNECTED
+  - 13:57:56 | CLOUD -> RECONNECTED (mất mạng 30.25s)
+  - 13:59:11 | CLOUD -> DISCONNECTED
+  - 13:59:41 | CLOUD -> RECONNECTED (mất mạng 30.25s)
+  - 14:00:31 | CLOUD -> DISCONNECTED
+  - 14:00:36 | NODE grain-01 -> OFFLINE
+  - 14:00:51 | NODE grain-01 -> ONLINE
+  - 14:01:01 | CLOUD -> RECONNECTED (mất mạng 30.30s)
+  - 14:01:08 | CLOUD -> DISCONNECTED
+============================================================

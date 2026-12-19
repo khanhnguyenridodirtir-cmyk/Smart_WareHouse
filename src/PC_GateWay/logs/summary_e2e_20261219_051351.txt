@@ -1,0 +1,11 @@
+============================================================
+BẢNG TÓM TẮT ĐO ĐẠC - MODE: E2E
+Thời gian chạy: 0.25 s | Node lọc: ALL
+------------------------------------------------------------
+[Telemetry -> CoreIoT PUBACK] Số mẫu (N) : 3
+[Telemetry -> CoreIoT PUBACK] Min/Avg/Max: 47.00 / 52.00 / 62.00 ms
+------------------------------------------------------------
+[CoreIoT RPC -> Quạt ACK]     Số lệnh    : 2 (ACK: 2, Fail: 0, Rate: 100.00%)
+[CoreIoT RPC -> Quạt ACK]     Min/Avg/Max: 32.00 / 32.00 / 32.00 ms
+[Chặng cục bộ Gateway <-> Node] Avg RTT  : 27.00 ms
+============================================================
